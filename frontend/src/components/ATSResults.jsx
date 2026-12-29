@@ -1,0 +1,90 @@
+import { CheckCircle2, CircleAlert, ListChecks } from 'lucide-react'
+
+function ResultList({ items, emptyText }) {
+  if (!items?.length) return <p className="empty-list">{emptyText}</p>
+  return (
+    <ul className="result-list">
+      {items.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
+    </ul>
+  )
+}
+
+export default function ATSResults({ result }) {
+  if (!result) return null
+  const matching = result.matching || {}
+  const breakdown = matching.matching_breakdown || {}
+  const required = matching.required_skills || {}
+  const preferred = matching.preferred_skills || {}
+  const tools = matching.tools_and_technologies || {}
+  const jobRequirementScore = breakdown.required_skills ?? 0
+
+  const matchedSkills = [
+    ...(required.matched || []),
+    ...(preferred.matched || []),
+    ...(tools.matched || []),
+  ]
+  const missingSkills = [
+    ...(required.missing || []),
+    ...(preferred.missing || []),
+    ...(tools.missing || []),
+  ]
+
+  return (
+    <section className="results-section" aria-live="polite">
+      <div className="section-heading">
+        <div>
+          <span className="eyebrow">Analysis complete</span>
+          <h2>ATS Results</h2>
+        </div>
+        {matching.eligibility && (
+          <span className={`eligibility ${matching.eligibility === 'Eligible' ? 'eligible' : 'not-eligible'}`}>
+            {matching.eligibility}
+          </span>
+        )}
+      </div>
+
+      <div className="score-grid">
+        <div className="score-card">
+          <span>ATS Compatibility Score</span>
+          <strong>{matching.ats_score ?? '—'}<small>%</small></strong>
+        </div>
+        <div className="score-card">
+          <span>Job Requirement Match Score</span>
+          <strong>{jobRequirementScore}<small>%</small></strong>
+        </div>
+      </div>
+
+      <div className="breakdown-grid">
+        {Object.entries(breakdown).map(([key, value]) => (
+          <div className="breakdown-item" key={key}>
+            <span>{key.replaceAll('_', ' ')}</span>
+            <strong>{value}%</strong>
+          </div>
+        ))}
+      </div>
+
+      <div className="result-grid">
+        <article className="result-card">
+          <h3><CheckCircle2 size={18} /> Matched skills</h3>
+          <ResultList items={matchedSkills} emptyText="No matched skills returned." />
+        </article>
+        <article className="result-card">
+          <h3><CircleAlert size={18} /> Missing skills</h3>
+          <ResultList items={missingSkills} emptyText="No missing skills returned." />
+        </article>
+        <article className="result-card">
+          <h3><ListChecks size={18} /> Strengths</h3>
+          <ResultList items={matching.strengths} emptyText="No strengths returned." />
+        </article>
+        <article className="result-card">
+          <h3><CircleAlert size={18} /> Weaknesses</h3>
+          <ResultList items={matching.weaknesses} emptyText="No weaknesses returned." />
+        </article>
+        <article className="result-card full">
+          <h3><ListChecks size={18} /> Recommendations</h3>
+          <ResultList items={matching.recommendations} emptyText="No recommendations returned." />
+        </article>
+      </div>
+    </section>
+  )
+}
