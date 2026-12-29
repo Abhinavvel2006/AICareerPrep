@@ -1,0 +1,22 @@
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+pydantic-settings
+python-dotenv
+
+# Resume parsing
+PyMuPDF
+python-docx
+
+# Database
+sqlalchemy
+
+# Google Gemini AI
+google-genai
+
+# NLP and semantic matching
+sentence-transformers
+
+# HTTP client
+httpx
