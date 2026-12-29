@@ -6,6 +6,7 @@ from ..schemas.matching import (
     SkillMatch,
     MatchingBreakdown,
 )
+from .semantic_service import semantic_service
 
 
 # Initial configurable scoring weights
@@ -400,9 +401,25 @@ class MatchingService:
         # Project and responsibility matching
         responsibilities = job.get("responsibilities", [])
 
-        project_match = self._match_project_responsibilities(
-            resume.get("projects", []),
-            responsibilities
+        # Hybrid semantic + keyword project matching
+        project_evidence = semantic_service.hybrid_match_responsibilities(
+            projects=resume.get("projects", []),
+            responsibilities=responsibilities,
+            threshold=0.70
+        )
+
+        # Convert hybrid results into the existing SkillMatch schema
+        project_match = SkillMatch(
+            matched=[
+                item["responsibility"]
+                for item in project_evidence
+                if item["matched"]
+            ],
+            missing=[
+                item["responsibility"]
+                for item in project_evidence
+                if not item["matched"]
+            ]
         )
 
         # Category scores
