@@ -3,6 +3,7 @@ from app.core.config import settings
 from app.services.gemini_service import gemini_service
 from app.api.resume import router as resume_router
 from app.api.job import router as job_router
+from app.api.matching import router as matching_router
 
 app = FastAPI(
     title="AI CareerPrep",
@@ -40,3 +41,4 @@ async def test_gemini():
 
 app.include_router(resume_router)
 app.include_router(job_router)
+app.include_router(matching_router)

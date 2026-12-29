@@ -32,6 +32,34 @@ class MatchingService:
         raise TypeError("Expected a Pydantic model or dictionary")
 
     @staticmethod
+    def _extract_analysis(data: Any) -> dict:
+
+        data = MatchingService._to_dict(data)
+
+        # Handle Swagger wrapper
+        if "additionalProp1" in data:
+            return MatchingService._extract_analysis(
+                data["additionalProp1"]
+            )
+
+        # Handle API response wrapper
+        if isinstance(data.get("analysis"), dict):
+            return MatchingService._extract_analysis(
+                data["analysis"]
+            )
+
+        # Validate extracted analysis
+        if not any(
+            key in data
+            for key in ("skills", "job_info", "personal_info", "projects")
+        ):
+            raise ValueError(
+                "Invalid resume or job analysis structure."
+            )
+
+        return data
+
+    @staticmethod
     def _collect_text(data: Any) -> str:
         """Collect text values recursively from structured data."""
         values = []
@@ -55,6 +83,35 @@ class MatchingService:
     @staticmethod
     def _normalize(text: str) -> str:
         return re.sub(r"[^a-z0-9+#.]+", " ", text.lower()).strip()
+
+    @staticmethod
+    def _canonicalize_text(text: str) -> str:
+
+        aliases = {
+            "html5": "html",
+            "css3": "css",
+            "reactjs": "react.js",
+            "nodejs": "node.js",
+            "expressjs": "express.js",
+        }
+
+        normalized = MatchingService._normalize(text)
+
+        for alias, canonical in aliases.items():
+
+            pattern = (
+                r"(?<![a-z0-9])"
+                + re.escape(alias)
+                + r"(?![a-z0-9])"
+            )
+
+            normalized = re.sub(
+                pattern,
+                canonical,
+                normalized
+            )
+
+        return normalized
 
     @staticmethod
     def _contains_term(text: str, term: str) -> bool:
@@ -82,8 +139,23 @@ class MatchingService:
         matched = []
         missing = []
 
+        # Normalize the entire resume text first
+        normalized_resume = MatchingService._canonicalize_text(
+            resume_text
+        )
+
         for skill in job_skills:
-            if MatchingService._contains_term(resume_text, skill):
+
+            # Normalize each required skill
+            normalized_skill = MatchingService._canonicalize_text(
+                skill
+            )
+
+            # Match canonical skill against canonical resume
+            if MatchingService._contains_term(
+                normalized_resume,
+                normalized_skill
+            ):
                 matched.append(skill)
             else:
                 missing.append(skill)
@@ -98,9 +170,180 @@ class MatchingService:
         total = len(match.matched) + len(match.missing)
 
         if total == 0:
-            return 100.0
+            return 0.0
 
-        return round(len(match.matched) / total * 100, 2)
+        return round(
+            len(match.matched) / total * 100,
+            2
+        )
+
+    
+    @staticmethod
+    def _evaluate_education(resume: dict, qualifications: list[str]) -> SkillMatch:
+        """Evaluate education requirements against resume education details."""
+
+        education = resume.get("education", [])
+        education_text = MatchingService._canonicalize_text(
+            MatchingService._collect_text(education)
+        )
+
+        matched = []
+        missing = []
+
+        education_keywords = [
+            "computer science",
+            "information technology",
+            "information technology or computer science",
+            "bachelor",
+            "degree",
+            "currently pursuing",
+        ]
+
+        for qualification in qualifications:
+            normalized = MatchingService._canonicalize_text(qualification)
+
+            # Only evaluate qualifications that explicitly concern education.
+            if not any(
+                MatchingService._contains_term(normalized, keyword)
+                for keyword in education_keywords
+            ):
+                continue
+
+            # Avoid treating generic words like "degree" as sufficient evidence.
+            specific_terms = [
+                term for term in [
+                    "computer science",
+                    "information technology",
+                    "bachelor",
+                ]
+                if MatchingService._contains_term(normalized, term)
+            ]
+
+            if specific_terms and any(
+                MatchingService._contains_term(education_text, term)
+                for term in specific_terms
+            ):
+                matched.append(qualification)
+            else:
+                missing.append(qualification)
+
+        return SkillMatch(matched=matched, missing=missing)
+
+
+    @staticmethod
+    def _evaluate_experience(resume: dict, experience_required: str | None) -> SkillMatch:
+        """Evaluate experience requirements without treating generic eligibility text as a skill."""
+
+        if not experience_required:
+            return SkillMatch()
+
+        normalized_requirement = MatchingService._normalize(
+            experience_required
+        )
+
+        # Freshers are explicitly allowed; no minimum experience is required.
+        if "fresher" in normalized_requirement:
+            return SkillMatch(
+                matched=[experience_required],
+                missing=[]
+            )
+
+        experience_text = MatchingService._canonicalize_text(
+            MatchingService._collect_text(
+                resume.get("experiences", [])
+            )
+        )
+
+        if MatchingService._contains_term(
+            experience_text,
+            experience_required
+        ):
+            return SkillMatch(
+                matched=[experience_required],
+                missing=[]
+            )
+
+        return SkillMatch(
+            matched=[],
+            missing=[experience_required]
+        )
+
+    @staticmethod
+    def _match_project_responsibilities(
+        projects: list,
+        responsibilities: list[str]
+    ) -> SkillMatch:
+        """Match job responsibilities against project descriptions."""
+
+        project_text = MatchingService._canonicalize_text(
+            MatchingService._collect_text(projects)
+        )
+
+        concept_groups = {
+            "responsive design": [
+                "responsive", "mobile friendly", "media queries", "bootstrap"
+            ],
+            "web development": [
+                "html", "css", "javascript", "web application", "web development"
+            ],
+            "frontend development": [
+                "react", "frontend", "user interface", "ui components"
+            ],
+            "backend development": [
+                "django", "flask", "node.js", "express.js", "backend", "api"
+            ],
+            "database management": [
+                "mysql", "mongodb", "sqlite", "database"
+            ],
+            "bug fixing": [
+                "debugging", "bug fixing", "troubleshooting", "error handling"
+            ],
+            "version control": [
+                "git", "github", "version control"
+            ]
+        }
+
+        matched = []
+        missing = []
+
+        for responsibility in responsibilities:
+            normalized_responsibility = (
+                MatchingService._canonicalize_text(responsibility)
+            )
+
+            relevant_concepts = []
+
+            for concept, terms in concept_groups.items():
+                if any(
+                    MatchingService._contains_term(
+                        normalized_responsibility,
+                        term
+                    )
+                    for term in terms
+                ):
+                    relevant_concepts.append(concept)
+
+            if not relevant_concepts:
+                missing.append(responsibility)
+                continue
+
+            concept_matches = any(
+                any(
+                    MatchingService._contains_term(project_text, term)
+                    for term in concept_groups[concept]
+                )
+                for concept in relevant_concepts
+            )
+
+            if concept_matches:
+                matched.append(responsibility)
+            else:
+                missing.append(responsibility)
+
+        return SkillMatch(
+            matched=matched,
+            missing=missing
+        )
 
     def analyze(
         self,
@@ -108,8 +351,8 @@ class MatchingService:
         job_analysis: Any
     ) -> ResumeJobMatch:
 
-        resume = self._to_dict(resume_analysis)
-        job = self._to_dict(job_analysis)
+        resume = self._extract_analysis(resume_analysis)
+        job = self._extract_analysis(job_analysis)
 
         resume_text = self._normalize(
             self._collect_text(resume)
@@ -139,25 +382,26 @@ class MatchingService:
             job.get("job_info", {}).get("experience_required")
         )
 
-        experience_terms = list(qualifications)
+        education_match = self._evaluate_education(
+            resume,
+            qualifications
+        )
 
-        if experience_required:
-            experience_terms.append(experience_required)
+        experience_match = self._evaluate_experience(
+            resume,
+            experience_required
+        )
 
-        experience_match = self._match_skills(
-            resume_text,
-            experience_terms
+        experience_match = SkillMatch(
+            matched=education_match.matched + experience_match.matched,
+            missing=education_match.missing + experience_match.missing
         )
 
         # Project and responsibility matching
         responsibilities = job.get("responsibilities", [])
 
-        project_text = self._normalize(
-            self._collect_text(resume.get("projects", []))
-        )
-
-        project_match = self._match_skills(
-            project_text,
+        project_match = self._match_project_responsibilities(
+            resume.get("projects", []),
             responsibilities
         )
 
@@ -175,12 +419,35 @@ class MatchingService:
         )
 
         # Weighted overall score
-        score = round(
-            sum(
-                getattr(breakdown, category) * weight
-                for category, weight in WEIGHTS.items()
-            ) / 100,
-            2
+        category_matches = {
+            "required_skills": required,
+            "preferred_skills": preferred,
+            "tools_and_technologies": technologies,
+            "experience_and_qualifications": experience_match,
+            "projects_and_responsibilities": project_match,
+        }
+
+        weighted_score = 0
+        active_weight = 0
+
+        for category, weight in WEIGHTS.items():
+            match = category_matches[category]
+
+            total = len(match.matched) + len(match.missing)
+
+            # Skip categories without requirements
+            if total == 0:
+                continue
+
+            category_score = self._percentage(match)
+
+            weighted_score += category_score * weight
+            active_weight += weight
+
+        score = (
+            round(weighted_score / active_weight, 2)
+            if active_weight > 0
+            else 0.0
         )
 
         strengths = []
@@ -202,9 +469,13 @@ class MatchingService:
             )
 
         if preferred.missing:
+            weaknesses.append(
+            f"Missing {len(preferred.missing)} preferred skills."
+            )
+
             recommendations.append(
-                "Consider developing preferred skills: "
-                + ", ".join(preferred.missing)
+            "Consider developing preferred skills: "
+            + ", ".join(preferred.missing)
             )
 
         if project_match.matched:

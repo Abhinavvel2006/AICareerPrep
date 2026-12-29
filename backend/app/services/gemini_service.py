@@ -151,6 +151,17 @@ RESUME TEXT:
     - Keep responsibilities and qualifications concise.
     - Return JSON only.
 
+    SKILL EXTRACTION RULES:
+
+- Extract individual technical skills separately.
+- Never combine multiple skills into one sentence.
+- Remove descriptive prefixes such as "Knowledge of",
+  "Understanding of", and "Familiarity with".
+- Split grouped technologies into individual entries.
+- Preserve the distinction between required and preferred skills.
+- Use canonical technology names where possible.
+- Do not invent skills that are not present in the job description.
+
     JOB DESCRIPTION:{job_text}
     """
 
