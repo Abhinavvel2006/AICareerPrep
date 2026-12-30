@@ -75,9 +75,7 @@ function App() {
 
     setLoading(true)
     try {
-      setLoadingStep('Uploading resume')
-      await careerPrepApi.uploadResume(resumeFile)
-
+    
       setLoadingStep('Analyzing resume')
       const resumeResponse = await careerPrepApi.analyzeResume(resumeFile)
 

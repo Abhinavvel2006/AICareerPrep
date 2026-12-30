@@ -29,10 +29,14 @@ export const careerPrepApi = {
     return api.post('/job/analyze', formData)
   },
 
-  analyzeMatching(resumeAnalysis, jobAnalysis) {
+  
+  analyzeMatching(resumeId, jobRequirementId, resumeAnalysis, jobAnalysis) {
     return api.post('/matching/analyze', {
+      resume_id: resumeId,
+      job_requirement_id: jobRequirementId,
       resume_analysis: resumeAnalysis,
       job_analysis: jobAnalysis,
     })
   },
+
 }

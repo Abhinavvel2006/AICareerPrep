@@ -26,6 +26,10 @@ class ResumeJobMatch(BaseModel):
 
     eligibility: str
 
+
 class MatchingRequest(BaseModel):
+    resume_id: int = Field(gt=0)
+    job_requirement_id: int = Field(gt=0)
+
     resume_analysis: dict[str, Any]
     job_analysis: dict[str, Any]

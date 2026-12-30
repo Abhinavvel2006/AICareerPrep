@@ -1,11 +1,17 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from pathlib import Path
-import tempfile
+
+from sqlalchemy.orm import Session
 
 from app.services.resume_parser import resume_parser
 from app.services.gemini_service import gemini_service
+from app.services.resume_storage import save_resume_file
+from app.db.database import get_db
+from app.db.procedure_service import call_procedure
 
 router = APIRouter(prefix="/api/resume", tags=["Resume"])
+
+MAX_FILE_SIZE = 5 * 1024 * 1024
 
 
 @router.post("/upload")
@@ -24,8 +30,13 @@ async def upload_resume(file: UploadFile = File(...)):
     if not content:
         raise HTTPException(status_code=400, detail="Empty file")
 
-    if len(content) > 5 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Maximum file size is 5 MB")
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail="Maximum file size is 5 MB"
+        )
+
+    import tempfile
 
     with tempfile.NamedTemporaryFile(
         suffix=extension,
@@ -54,7 +65,10 @@ async def upload_resume(file: UploadFile = File(...)):
 
 
 @router.post("/analyze")
-async def analyze_resume(file: UploadFile = File(...)):
+async def analyze_resume(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db)
+):
 
     extension = Path(file.filename or "").suffix.lower()
 
@@ -72,22 +86,36 @@ async def analyze_resume(file: UploadFile = File(...)):
             detail="Empty file"
         )
 
-    if len(content) > 5 * 1024 * 1024:
+    if len(content) > MAX_FILE_SIZE:
         raise HTTPException(
             status_code=413,
             detail="Maximum file size is 5 MB"
         )
 
-    with tempfile.NamedTemporaryFile(
-        suffix=extension,
-        delete=False
-    ) as temp_file:
-        temp_file.write(content)
-        temp_path = temp_file.name
+    # Reset upload position for permanent storage.
+    await file.seek(0)
+
+    # Step 1: Permanently save resume.
+    try:
+        original_filename, relative_path = await save_resume_file(file)
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        ) from error
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail="Resume file storage failed"
+        ) from error
+
+    # Step 2: Extract resume text.
+    absolute_path = Path(__file__).resolve().parents[2] / relative_path
 
     try:
-        # Step 1: Extract resume text
-        extracted_text = resume_parser.parse_resume(temp_path)
+        extracted_text = resume_parser.parse_resume(str(absolute_path))
 
         if not extracted_text:
             raise HTTPException(
@@ -95,23 +123,57 @@ async def analyze_resume(file: UploadFile = File(...)):
                 detail="No readable text found in resume"
             )
 
-        # Step 2: Analyze resume using Gemini
-        try:
-            analysis = gemini_service.analyze_resume(extracted_text)
+    except HTTPException:
+        raise
 
-        except Exception as error:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Resume AI analysis failed: {str(error)}"
-            ) from error
+    except Exception as error:
+        raise HTTPException(
+            status_code=422,
+            detail="Resume text extraction failed"
+        ) from error
 
-        # Step 3: Return structured resume data
-        return {
-            "status": "success",
-            "filename": file.filename,
-            "analysis": analysis.model_dump()
-        }
+    # Step 3: Analyze resume using Gemini.
+    try:
+        analysis = gemini_service.analyze_resume(extracted_text)
+        analysis_data = analysis.model_dump()
 
-    finally:
-        Path(temp_path).unlink(missing_ok=True)
+    except Exception as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Resume AI analysis failed"
+        ) from error
 
+    # Step 4: Save resume using stored procedure.
+    try:
+        resume_result = call_procedure(
+            db,
+            "sp_save_resume",
+            original_filename,
+            relative_path,
+            extracted_text
+        )
+
+        resume_id = resume_result["resume_id"]
+
+        # Step 5: Save structured analysis.
+        analysis_result = call_procedure(
+            db,
+            "sp_save_resume_analysis",
+            resume_id,
+            analysis.model_dump_json()
+        )
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail="Resume database operation failed"
+        ) from error
+
+    # Step 6: Return API response.
+    return {
+        "status": "success",
+        "resume_id": resume_id,
+        "analysis_id": analysis_result["analysis_id"],
+        "filename": original_filename,
+        "analysis": analysis_data
+    }
