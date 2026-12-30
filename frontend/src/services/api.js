@@ -32,8 +32,8 @@ export const careerPrepApi = {
   
   analyzeMatching(resumeId, jobRequirementId, resumeAnalysis, jobAnalysis) {
     return api.post('/matching/analyze', {
-      resume_id: resumeId,
-      job_requirement_id: jobRequirementId,
+      resume_id: Number(resumeId),
+      job_requirement_id: Number(jobRequirementId),
       resume_analysis: resumeAnalysis,
       job_analysis: jobAnalysis,
     })

@@ -99,6 +99,8 @@ export default function MockInterview() {
         ? await careerPrepApi.analyzeJob(jobFile)
         : await careerPrepApi.analyzeJobText(jobText.trim())
       const matchingResponse = await careerPrepApi.analyzeMatching(
+        resumeResponse.data.resume_id,
+        jobResponse.data.job_requirement_id,
         resumeResponse.data.analysis,
         jobResponse.data.analysis,
       )

@@ -138,9 +138,13 @@ async def analyze_resume(
         analysis_data = analysis.model_dump()
 
     except Exception as error:
+        import logging
+
+        logging.exception("Resume AI analysis failed")
+
         raise HTTPException(
             status_code=502,
-            detail="Resume AI analysis failed"
+            detail=f"Resume AI analysis failed: {type(error).__name__}: {error}"
         ) from error
 
     # Step 4: Save resume using stored procedure.
