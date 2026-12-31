@@ -11,6 +11,7 @@ class MatchingBreakdown(BaseModel):
     tools_and_technologies: float = 0
     experience_and_qualifications: float = 0
     projects_and_responsibilities: float = 0
+    experience_and_qualifications_applicable: bool = True
 
 class ResumeJobMatch(BaseModel):
     ats_score: float = Field(ge=0, le=100)

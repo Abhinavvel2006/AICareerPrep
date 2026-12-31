@@ -70,12 +70,30 @@ export default function ATSResults({ result }) {
       </div>
 
       <div className="breakdown-grid">
-        {Object.entries(breakdown).map(([key, value]) => (
-          <div className="breakdown-item" key={key}>
-            <span>{key.replaceAll('_', ' ')}</span>
-            <strong>{value}%</strong>
-          </div>
-        ))}
+        {Object.entries(breakdown)
+          .filter(
+            ([key]) =>
+              key !== "experience_and_qualifications_applicable"
+          )
+          .map(([key, value]) => {
+            const isExperienceCategory =
+              key === "experience_and_qualifications";
+
+            const isApplicable =
+              breakdown.experience_and_qualifications_applicable;
+
+            const displayValue =
+              isExperienceCategory && isApplicable === false
+                ? "N/A"
+                : `${value}%`;
+
+            return (
+              <div className="breakdown-item" key={key}>
+                <span>{key.replaceAll("_", " ")}</span>
+                <strong>{displayValue}</strong>
+              </div>
+            );
+          })}
       </div>
 
       <div className="result-grid">

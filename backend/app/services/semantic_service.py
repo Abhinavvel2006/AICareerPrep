@@ -75,17 +75,40 @@ class SemanticService:
 
     @staticmethod
     def _requires_web_evidence(responsibility: str) -> bool:
-        """Identify responsibilities that explicitly require web development."""
-
         web_terms = [
             "website", "web page", "web pages",
             "web application", "web development",
-            "frontend web", "website layout"
+            "frontend web", "frontend development",
+            "frontend issues", "frontend applications",
+            "web interface", "web interfaces",
+            "website navigation", "website layout"
         ]
 
         return any(
             SemanticService._contains_keyword(responsibility, term)
             for term in web_terms
+        )
+
+    @staticmethod
+    def _requires_explicit_testing_evidence(
+        responsibility: str
+    ) -> bool:
+        terms = [
+            "testing",
+            "test website",
+            "test applications",
+            "debugging",
+            "debug",
+            "resolve issues",
+            "resolve frontend issues",
+            "troubleshooting",
+            "fix bugs",
+            "fix errors"
+        ]
+
+        return any(
+            SemanticService._contains_keyword(responsibility, term)
+            for term in terms
         )
 
     @staticmethod
@@ -297,12 +320,19 @@ class SemanticService:
                 "layout responsiveness"
             ],
 
-            "html_css": [
+            "html_structure": [
                 "html",
-                "css",
                 "html5",
+                "website structure",
+                "web page structure"
+            ],
+
+            "css_styling": [
+                "css",
                 "css3",
-                "web pages"
+                "styling",
+                "style web pages",
+                "page styling"
             ],
 
             "javascript_interactivity": [
@@ -393,11 +423,21 @@ class SemanticService:
                 project_data
             )
 
+            technologies = project_data.get("technologies", [])
+
+            if isinstance(technologies, str):
+                technologies = [technologies]
+
+            technology_context = " ".join(
+                str(item) for item in technologies if item
+            )
+
             for evidence_text in evidence_items:
                 project_evidence.append({
                     "project": project_name,
                     "text": evidence_text,
-                    "context": project_context
+                    "context": project_context,
+                    "technologies": technology_context
                 })
 
         results = []
@@ -427,6 +467,13 @@ class SemanticService:
 
                 evidence_text = candidate["text"]
                 project_context = candidate["context"]
+                technology_context = candidate["technologies"]
+
+                # Technologies support the implementation statement,
+                # but cannot independently establish implementation.
+                evidence_for_matching = (
+                    evidence_text + " " + technology_context
+                )
 
                 # A technology name alone is not implementation evidence.
                 if self._is_technology_only_evidence(evidence_text):
@@ -466,7 +513,7 @@ class SemanticService:
                         term
                         for term in concept_groups[concept]
                         if self._contains_keyword(
-                            evidence_text,
+                            evidence_for_matching,
                             term
                         )
                     ]
@@ -482,7 +529,7 @@ class SemanticService:
 
                 # Compare individual evidence with the responsibility.
                 similarity = self.calculate_similarity(
-                    evidence_text,
+                    evidence_for_matching,
                     responsibility
                 )
 
@@ -506,8 +553,13 @@ class SemanticService:
                         set(matched_keywords)
                     )
 
-            # Keep the original semantic threshold.
-            if required_concepts:
+            requires_explicit_evidence = (
+                self._requires_explicit_testing_evidence(responsibility)
+            )
+
+            if requires_explicit_evidence and not best_keywords:
+                matched = False
+            elif required_concepts:
                 matched = (
                     best_score >= threshold
                     and best_coverage >= 0.70

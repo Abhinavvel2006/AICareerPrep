@@ -103,6 +103,10 @@ class MatchingService:
             "mobile-friendly": "responsive design",
             "mobile responsive": "responsive design",
             "mobile responsiveness": "responsive design",
+
+            "git and github": "version control",
+            "git": "version control",
+            "github": "version control",
         }
 
         normalized = MatchingService._normalize(text)
@@ -161,10 +165,31 @@ class MatchingService:
 
         for skill, normalized_skill in unique_skills:
 
-            if MatchingService._contains_term(
-                normalized_resume,
-                normalized_skill
-            ):
+            equivalent_terms = {
+                "version control": ["git", "github", "git version control"],
+                "frontend development": [
+                    "frontend",
+                    "front-end development",
+                    "front end development",
+                    "front-end",
+                    "front end",
+                ],
+            }
+
+            alternatives = equivalent_terms.get(normalized_skill, [])
+
+            is_matched = (
+                MatchingService._contains_term(
+                    normalized_resume,
+                    normalized_skill
+                )
+                or any(
+                    MatchingService._contains_term(normalized_resume, term)
+                    for term in alternatives
+                )
+            )
+
+            if is_matched:
                 matched.append(skill)
             else:
                 missing.append(skill)
@@ -406,6 +431,28 @@ class MatchingService:
             missing=education_match.missing + experience_match.missing
         )
 
+        print("\n--- EXPERIENCE & EDUCATION DEBUG ---")
+
+        print("Resume Education:")
+        print(resume.get("education", []))
+
+        print("Resume Experience:")
+        print(resume.get("experience", []))
+
+        print("Job Qualifications:")
+        print(qualifications)
+
+        print("Experience Required:")
+        print(experience_required)
+
+        print("Education Matched:", education_match.matched)
+        print("Education Missing:", education_match.missing)
+
+        print("Experience Matched:", experience_match.matched)
+        print("Experience Missing:", experience_match.missing)
+
+        print("------------------------------------\n")
+
         # Project and responsibility matching
         responsibilities = job.get("responsibilities", [])
 
@@ -413,8 +460,25 @@ class MatchingService:
         projects = resume.get("projects", [])
         experiences = resume.get("experience", [])
 
-        combined_evidence = list(projects)
+        combined_evidence = []
 
+        # Add project evidence.
+        for project in projects:
+            project_data = (
+                project.model_dump()
+                if hasattr(project, "model_dump")
+                else project
+            )
+
+            if not isinstance(project_data, dict):
+                continue
+
+            combined_evidence.append({
+                **project_data,
+                "evidence_source": "Project"
+            })
+
+        # Add internship and work experience evidence.
         for experience in experiences:
             experience_data = (
                 experience.model_dump()
@@ -428,32 +492,19 @@ class MatchingService:
             role = experience_data.get("role") or "Internship"
             company = experience_data.get("company") or ""
 
-            description = experience_data.get("description", [])
-
-            if isinstance(description, str):
-                description = [description]
-
             combined_evidence.append({
                 "name": f"Experience: {role} at {company}",
                 "technologies": [],
-                "description": description,
+                "description": experience_data.get("description", []),
+                "evidence_source": "Experience"
             })
 
-        # Hybrid semantic + keyword matching using both projects and experience.
+        # Hybrid semantic + keyword matching.
         project_evidence = semantic_service.hybrid_match_responsibilities(
             projects=combined_evidence,
             responsibilities=responsibilities,
             threshold=0.70
         )
-        print("\n--- PROJECT MATCHING DEBUG ---")
-
-        for item in project_evidence:
-            print("\nResponsibility:", item["responsibility"])
-            print("Similarity:", item["similarity"])
-            print("Keyword coverage:", item["keyword_coverage"])
-            print("Matched:", item["matched"])
-            print("Evidence:", item["evidence"])
-            print("Evidence keywords:", item["evidence_keywords"])
 
         # Convert hybrid results into the existing SkillMatch schema
         project_match = SkillMatch(
@@ -469,6 +520,10 @@ class MatchingService:
             ]
         )
 
+        experience_qualification_applicable = bool(
+            experience_match.matched or experience_match.missing
+        )
+
         # Category scores
         breakdown = MatchingBreakdown(
             required_skills=self._percentage(required),
@@ -479,6 +534,9 @@ class MatchingService:
             ),
             projects_and_responsibilities=self._percentage(
                 project_match
+            ),
+            experience_and_qualifications_applicable=(
+                experience_qualification_applicable
             ),
         )
 
@@ -547,11 +605,19 @@ class MatchingService:
                 "Your projects demonstrate some job-related responsibilities."
             )
 
+        
         if project_match.missing:
             weaknesses.append(
-                "Your listed projects do not directly demonstrate "
-                "all identified job responsibilities."
-            )
+            "Your projects and experience do not directly demonstrate "
+            "all identified job responsibilities."
+        )
+
+            recommendations.append(
+            "Add specific, truthful project or internship examples "
+            "demonstrating: "
+            + ", ".join(project_match.missing)
+        )
+
 
         eligibility = (
             "Eligible"
