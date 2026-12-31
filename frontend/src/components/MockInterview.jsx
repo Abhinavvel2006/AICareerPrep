@@ -4,6 +4,7 @@ import UploadCard from './UploadCard'
 import { careerPrepApi } from '../services/api'
 
 const SESSION_KEY = 'careerprep-interview-end'
+const SESSION_ID_KEY = 'careerprep-interview-session-id'
 const DURATION_SECONDS = 30 * 60
 
 export default function MockInterview() {
@@ -29,6 +30,12 @@ export default function MockInterview() {
   const [requestError, setRequestError] = useState('')
   const [loading, setLoading] = useState(false)
   const [preparation, setPreparation] = useState(null)
+  const [atsResultId, setAtsResultId] = useState(null)
+  const [resumeAnalysis, setResumeAnalysis] = useState(null)
+  const [jobAnalysis, setJobAnalysis] = useState(null)
+  const [sessionId, setSessionId] = useState(() => Number(localStorage.getItem(SESSION_ID_KEY)) || null)
+  const [currentQuestion, setCurrentQuestion] = useState(null)
+  const [report, setReport] = useState(null)
   const chatRef = useRef(null)
 
   useEffect(() => {
@@ -40,10 +47,43 @@ export default function MockInterview() {
       if (remaining === 0) {
         setCompleted(true)
         setStarted(false)
+        if (sessionId) {
+          careerPrepApi.completeInterview(sessionId)
+            .then((response) => setReport(response.data.report))
+            .catch(() => undefined)
+        }
       }
     }, 1000)
     return () => window.clearInterval(interval)
-  }, [started, completed])
+  }, [started, completed, sessionId])
+
+  useEffect(() => {
+    if (!sessionId) return
+    careerPrepApi.getInterviewSession(sessionId)
+      .then((response) => {
+        const session = response.data.session
+        setSecondsLeft(session.seconds_left)
+        setProgress(session.answers.length)
+        setMessages(
+          session.questions.map((question) => (
+            { role: 'ai', text: `Question ${question.question_number}: ${question.question_text}`, questionId: question.question_id }
+          )),
+        )
+        const nextQuestion = session.questions.find(
+          (question) => !session.answers.some((item) => item.question_id === question.question_id),
+        )
+        setCurrentQuestion(nextQuestion || null)
+        if (session.status === 'completed' && session.report) {
+          setReport(session.report)
+          setCompleted(true)
+          setStarted(false)
+        } else if (session.status === 'expired' || session.seconds_left === 0) {
+          setCompleted(true)
+          setStarted(false)
+        }
+      })
+      .catch(() => undefined)
+  }, [sessionId])
 
   useEffect(() => {
     chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' })
@@ -105,6 +145,9 @@ export default function MockInterview() {
         jobResponse.data.analysis,
       )
       setPreparation(matchingResponse.data.matching)
+      setAtsResultId(matchingResponse.data.ats_result_id)
+      setResumeAnalysis(resumeResponse.data.analysis)
+      setJobAnalysis(jobResponse.data.analysis)
     } catch (error) {
       setRequestError(getErrorMessage(error))
     } finally {
@@ -112,42 +155,95 @@ export default function MockInterview() {
     }
   }
 
-  const startInterview = () => {
-    if (!preparation) return
-    const end = Date.now() + DURATION_SECONDS * 1000
-    localStorage.setItem(SESSION_KEY, String(end))
-    setStarted(true)
-    setCompleted(false)
-    setSecondsLeft(DURATION_SECONDS)
-    setProgress(0)
-    setMessages([{
-      role: 'ai',
-      text: 'Interview preparation is complete. AI interview question generation must be connected through a backend interview API.',
-    }])
+  const startInterview = async () => {
+    if (!preparation || !atsResultId) return
+    setLoading(true)
+    setRequestError('')
+    try {
+      const response = await careerPrepApi.startInterview(
+        atsResultId,
+        resumeAnalysis,
+        jobAnalysis,
+        preparation,
+      )
+      const session = response.data.session
+      const end = new Date(session.expires_at).getTime()
+      localStorage.setItem(SESSION_KEY, String(end))
+      localStorage.setItem(SESSION_ID_KEY, String(session.session_id))
+      setSessionId(session.session_id)
+      setStarted(true)
+      setCompleted(false)
+      setSecondsLeft(DURATION_SECONDS)
+      setProgress(0)
+      setCurrentQuestion(response.data.question)
+      setMessages([{
+        role: 'ai',
+        text: `Question 1: ${response.data.question.question_text}`,
+      }])
+    } catch (error) {
+      setRequestError(getErrorMessage(error))
+    } finally {
+      setLoading(false)
+    }
   }
 
-  const sendAnswer = (event) => {
+  const sendAnswer = async (event) => {
     event.preventDefault()
     const text = answer.trim()
-    if (!text || !started || completed) return
-    const nextProgress = Math.min(progress + 1, 15)
-    setMessages((current) => [
-      ...current,
-      { role: 'user', text },
-      { role: 'ai', text: 'Answer received locally. Backend interview session integration will evaluate and return the next question.' },
-    ])
-    setProgress(nextProgress)
+    if (!text || !started || completed || !currentQuestion || !sessionId) return
+    setLoading(true)
+    setRequestError('')
+    try {
+      const response = await careerPrepApi.submitInterviewAnswer(
+        sessionId,
+        currentQuestion.question_id,
+        text,
+      )
+      const evaluation = response.data.evaluation
+      setMessages((current) => [
+        ...current,
+        { role: 'user', text },
+        {
+          role: 'ai',
+          text: `${evaluation.feedback || 'Answer evaluated.'} Score: ${evaluation.score}/100`,
+        },
+      ])
+      setProgress(response.data.progress)
+      setCurrentQuestion(response.data.next_question)
+      if (response.data.next_question) {
+        setMessages((current) => [
+          ...current,
+          {
+            role: 'ai',
+            text: `Question ${response.data.next_question.question_number}: ${response.data.next_question.question_text}`,
+          },
+        ])
+      }
+      if (response.data.completed) {
+        const reportResponse = await careerPrepApi.completeInterview(sessionId)
+        setReport(reportResponse.data.report)
+        setCompleted(true)
+        setStarted(false)
+      }
+    } catch (error) {
+      setRequestError(getErrorMessage(error))
+    } finally {
+      setLoading(false)
+    }
     setAnswer('')
-    if (nextProgress >= 15) setCompleted(true)
   }
 
   const resetInterview = () => {
     localStorage.removeItem(SESSION_KEY)
+    localStorage.removeItem(SESSION_ID_KEY)
     setStarted(false)
     setCompleted(false)
     setSecondsLeft(DURATION_SECONDS)
     setProgress(0)
     setMessages([])
+    setSessionId(null)
+    setCurrentQuestion(null)
+    setReport(null)
   }
 
   return (
@@ -217,7 +313,9 @@ export default function MockInterview() {
                   ].join(', ') || 'No missing skills returned.'}</p>
                 </article>
               </div>
-              <button type="button" className="primary-button" onClick={startInterview}>Start 30-minute interview</button>
+              <button type="button" className="primary-button" onClick={startInterview} disabled={loading}>
+                {loading ? 'Generating interview questions…' : 'Start 30-minute interview'}
+              </button>
             </div>
           )}
         </section>
@@ -227,7 +325,27 @@ export default function MockInterview() {
         <div className="completion-card">
           <span className="completion-icon">✓</span>
           <h2>Interview completed</h2>
-          <p>{progress >= 15 ? 'All planned responses were submitted.' : 'The 30-minute session ended.'}</p>
+          {report ? (
+            <div className="interview-report">
+              <div className="preparation-scores">
+                <div><span>Overall score</span><strong>{report.overall_score}%</strong></div>
+                <div><span>Readiness</span><strong>{report.readiness}</strong></div>
+                <div><span>Questions answered</span><strong>{report.questions_answered} / {report.total_questions}</strong></div>
+              </div>
+              <div className="preparation-grid">
+                <article>
+                  <h3>Strengths</h3>
+                  <p>{report.strengths?.join(', ') || 'No strengths reported.'}</p>
+                </article>
+                <article>
+                  <h3>Areas to improve</h3>
+                  <p>{report.improvements?.join(', ') || 'No improvement areas reported.'}</p>
+                </article>
+              </div>
+            </div>
+          ) : (
+            <p>{progress >= 15 ? 'All planned responses were submitted.' : 'The 30-minute session ended.'}</p>
+          )}
           <button type="button" className="secondary-button" onClick={resetInterview}>Reset interview UI</button>
         </div>
       ) : started ? (
@@ -246,7 +364,7 @@ export default function MockInterview() {
           </div>
           <form className="answer-form" onSubmit={sendAnswer}>
             <textarea value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Type your answer…" />
-            <button type="submit" className="send-button" aria-label="Send answer" disabled={!answer.trim()}><Send size={18} /></button>
+            <button type="submit" className="send-button" aria-label="Send answer" disabled={!answer.trim() || loading}><Send size={18} /></button>
           </form>
         </div>
       ) : null}

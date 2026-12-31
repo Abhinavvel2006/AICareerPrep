@@ -6,9 +6,14 @@ from sklearn.metrics.pairwise import cosine_similarity
 class SemanticService:
 
     def __init__(self):
-        self.model = SentenceTransformer(
-            "BAAI/bge-small-en-v1.5"
-        )
+        self.model = None
+
+    def _get_model(self):
+        if self.model is None:
+            self.model = SentenceTransformer(
+                "BAAI/bge-small-en-v1.5"
+            )
+        return self.model
 
     def calculate_similarity(
         self,
@@ -19,7 +24,7 @@ class SemanticService:
         if not resume_text.strip() or not job_text.strip():
             return 0.0
 
-        embeddings = self.model.encode(
+        embeddings = self._get_model().encode(
             [resume_text, job_text],
             normalize_embeddings=True
         )

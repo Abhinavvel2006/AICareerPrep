@@ -2,6 +2,10 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.ocr_config import configure_tesseract
+
+configure_tesseract()
+
 # Locate backend/.env independently of the terminal's working directory
 BASE_DIR = Path(__file__).resolve().parents[2]
 ENV_FILE = BASE_DIR / ".env"

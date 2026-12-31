@@ -39,4 +39,35 @@ export const careerPrepApi = {
     })
   },
 
+  startInterview(atsResultId, resumeAnalysis, jobAnalysis, matching) {
+    return api.post('/interview/start', {
+      ats_result_id: Number(atsResultId),
+      resume_analysis: resumeAnalysis,
+      job_analysis: jobAnalysis,
+      matching,
+    })
+  },
+
+  submitInterviewAnswer(sessionId, questionId, answerText) {
+    return api.post('/interview/answer', {
+      session_id: Number(sessionId),
+      question_id: Number(questionId),
+      answer_text: answerText,
+    })
+  },
+
+  getInterviewSession(sessionId) {
+    return api.get(`/interview/session/${Number(sessionId)}`)
+  },
+
+  completeInterview(sessionId) {
+    return api.post('/interview/complete', {
+      session_id: Number(sessionId),
+    })
+  },
+
+  getInterviewReport(sessionId) {
+    return api.get(`/interview/report/${Number(sessionId)}`)
+  },
+
 }
