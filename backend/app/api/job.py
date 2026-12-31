@@ -113,9 +113,13 @@ async def analyze_job_description(
         analysis_data = analysis.model_dump()
 
     except Exception as error:
+        import logging
+
+        logging.exception("Job description analysis failed")
+
         raise HTTPException(
-            status_code=502,
-            detail="Job description analysis failed. Please try again."
+        status_code=502,
+        detail=f"Job description analysis failed: {type(error).__name__}: {error}"
         ) from error
 
     # Step 2: Extract job metadata

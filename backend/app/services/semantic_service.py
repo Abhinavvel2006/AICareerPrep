@@ -31,6 +31,213 @@ class SemanticService:
 
         return round(float(similarity), 4)
 
+    @staticmethod
+    def _normalize_text(text: str) -> str:
+        """Normalize text for consistent keyword matching."""
+
+        text = text.lower().replace("-", " ")
+        text = re.sub(r"[^a-z0-9+#.]+", " ", text)
+
+        return re.sub(r"\s+", " ", text).strip()
+
+    @staticmethod
+    def _contains_keyword(text: str, keyword: str) -> bool:
+        normalized_text = SemanticService._normalize_text(text)
+        normalized_keyword = SemanticService._normalize_text(keyword)
+
+        if not normalized_keyword:
+            return False
+
+        pattern = (
+            r"(?<![a-z0-9])"
+            + re.escape(normalized_keyword)
+            + r"(?![a-z0-9])"
+        )
+
+        return re.search(pattern, normalized_text) is not None
+
+    @staticmethod
+    def _is_technology_only_evidence(text: str) -> bool:
+        """Prevent a technology name alone from proving implementation."""
+
+        technology_terms = {
+            "html", "html5", "css", "css3",
+            "javascript", "js", "react", "react.js",
+            "python", "java", "dart", "flutter",
+            "django", "flask", "fastapi",
+            "node.js", "express.js",
+            "mysql", "mongodb", "sqlite", "sql",
+            "firebase", "bootstrap"
+        }
+
+        normalized = SemanticService._normalize_text(text)
+        return normalized in technology_terms
+
+    @staticmethod
+    def _requires_web_evidence(responsibility: str) -> bool:
+        """Identify responsibilities that explicitly require web development."""
+
+        web_terms = [
+            "website", "web page", "web pages",
+            "web application", "web development",
+            "frontend web", "website layout"
+        ]
+
+        return any(
+            SemanticService._contains_keyword(responsibility, term)
+            for term in web_terms
+        )
+
+    @staticmethod
+    def _is_mobile_only_context(text: str) -> bool:
+        """Identify mobile evidence that does not demonstrate web development."""
+
+        mobile_terms = [
+            "android", "ios", "flutter",
+            "mobile app", "mobile application",
+            "android studio", "mobile development"
+        ]
+
+        web_terms = [
+            "website", "web page", "web application",
+            "web development", "html", "css",
+            "react.js", "frontend web"
+        ]
+
+        has_mobile = any(
+            SemanticService._contains_keyword(text, term)
+            for term in mobile_terms
+        )
+
+        has_web = any(
+            SemanticService._contains_keyword(text, term)
+            for term in web_terms
+        )
+
+        return has_mobile and not has_web
+
+    @staticmethod
+    def _is_android_testing_evidence(text: str) -> bool:
+        """Do not count Android testing as frontend web testing."""
+
+        android_terms = [
+            "android", "android studio",
+            "mobile app", "mobile application",
+            "flutter", "ios"
+        ]
+
+        return any(
+            SemanticService._contains_keyword(text, term)
+            for term in android_terms
+        )
+
+    @staticmethod
+    def _extract_project_text(project) -> str:
+        """Extract meaningful project and experience details."""
+
+        if hasattr(project, "model_dump"):
+            project = project.model_dump()
+
+        if isinstance(project, dict):
+            fields = [
+                "name",
+                "role",
+                "company",
+                "technologies",
+                "description",
+                "duration",
+            ]
+
+            extracted = []
+
+            for key in fields:
+                value = project.get(key)
+
+                if value is None:
+                    continue
+
+                if isinstance(value, list):
+                    extracted.extend(
+                        str(item) for item in value if item
+                    )
+                else:
+                    extracted.append(str(value))
+
+            return " ".join(extracted).strip()
+
+        return str(project).strip()
+
+    @staticmethod
+    def _extract_project_evidence(project) -> list[str]:
+        """
+        Extract individual evidence statements instead of comparing
+        an entire project description as one large text block.
+        """
+
+        if hasattr(project, "model_dump"):
+            project = project.model_dump()
+
+        evidence = []
+
+        if isinstance(project, dict):
+
+            # Project identity and role provide useful context.
+            for key in ("name", "role", "company"):
+                value = project.get(key)
+
+                if value:
+                    evidence.append(str(value).strip())
+
+            # Split descriptions into individual statements.
+            description = project.get("description", [])
+
+            if isinstance(description, list):
+                description_items = description
+            else:
+                description_items = [description]
+
+            for item in description_items:
+
+                if not item:
+                    continue
+
+                sentences = re.split(
+                    r"(?<=[.!?])\s+|[\n;]+",
+                    str(item)
+                )
+
+                evidence.extend(
+                    sentence.strip(" -•\t")
+                    for sentence in sentences
+                    if sentence.strip(" -•\t")
+                )
+
+        else:
+            text = str(project).strip()
+
+            sentences = re.split(
+                r"(?<=[.!?])\s+|[\n;]+",
+                text
+            )
+
+            evidence.extend(
+                sentence.strip(" -•\t")
+                for sentence in sentences
+                if sentence.strip(" -•\t")
+            )
+
+        # Remove empty and duplicate statements.
+        unique_evidence = []
+        seen = set()
+
+        for item in evidence:
+            normalized = SemanticService._normalize_text(item)
+
+            if normalized and normalized not in seen:
+                seen.add(normalized)
+                unique_evidence.append(item)
+
+        return unique_evidence
 
     def match_responsibilities(
         self,
@@ -42,10 +249,12 @@ class SemanticService:
         results = []
 
         for responsibility in responsibilities:
+
             best_score = 0.0
             best_project = None
 
             for project in projects:
+
                 project_text = self._extract_project_text(project)
 
                 score = self.calculate_similarity(
@@ -66,15 +275,6 @@ class SemanticService:
 
         return results
 
-    @staticmethod
-    def _contains_keyword(text: str, keyword: str) -> bool:
-        pattern = (
-            r"(?<![a-z0-9])"
-            + re.escape(keyword.lower())
-            + r"(?![a-z0-9])"
-        )
-        return re.search(pattern, text.lower()) is not None
-
     def hybrid_match_responsibilities(
         self,
         projects: list,
@@ -83,148 +283,260 @@ class SemanticService:
     ) -> list[dict]:
 
         concept_groups = {
+
             "responsive_design": [
                 "responsive",
+                "responsiveness",
+                "responsive design",
                 "mobile friendly",
-                "media queries"
+                "mobile-friendly",
+                "mobile responsive",
+                "media queries",
+                "bootstrap",
+                "website layout",
+                "layout responsiveness"
             ],
-            "frontend": [
-                "frontend",
-                "front end",
-                "react",
-                "user interface",
-                "ui components"
-            ],
-            "web_development": [
-                "web application",
-                "web applications",
-                "web pages",
-                "websites",
-                "website",
+
+            "html_css": [
                 "html",
-                "css"
+                "css",
+                "html5",
+                "css3",
+                "web pages"
             ],
-            "rest_api": [
+
+            "javascript_interactivity": [
+                "javascript",
+                "interactive features",
+                "dynamic content",
+                "event handling",
+                "dom manipulation",
+                "interactive functionality",
+                "interactive user interface"
+            ],
+
+            "react_development": [
+                "react",
+                "react.js",
+                "react components",
+                "ui components",
+                "reusable components"
+            ],
+
+            "user_interface_design": [
+                "user interface",
+                "user-friendly interface",
+                "user friendly interface",
+                "mobile-friendly interface",
+                "designed interface",
+                "interface design",
+                "ui design",
+                "frontend design",
+                "website interfaces"
+            ],
+
+            "testing_debugging": [
+                "testing",
+                "test",
+                "test applications",
+                "test and debug",
+                "testing and debugging",
+                "software testing",
+                "debugging",
+                "debug",
+                "debug applications",
+                "frontend testing",
+                "troubleshooting",
+                "error handling"
+            ],
+
+            "backend_api": [
+                "backend",
+                "backend api",
                 "rest api",
-                "rest apis",
                 "restful api",
-                "restful apis"
+                "flask",
+                "django",
+                "fastapi"
             ],
-            "flask": ["flask"],
-            "django": ["django"],
-            "database": [
+
+            "database_integration": [
                 "database",
+                "database integration",
+                "database management",
                 "mysql",
                 "mongodb",
-                "sqlite"
-            ],
-            "accounting": [
-                "accounting",
-                "financial management",
-                "financial reporting"
+                "sqlite",
+                "sql"
             ]
         }
+
+        # Extract evidence once so it can be reused for each responsibility.
+        project_evidence = []
+
+        for project in projects:
+
+            if hasattr(project, "model_dump"):
+                project_data = project.model_dump()
+            elif isinstance(project, dict):
+                project_data = project
+            else:
+                project_data = {}
+
+            project_name = project_data.get("name")
+
+            project_context = self._extract_project_text(
+                project_data
+            )
+
+            evidence_items = self._extract_project_evidence(
+                project_data
+            )
+
+            for evidence_text in evidence_items:
+                project_evidence.append({
+                    "project": project_name,
+                    "text": evidence_text,
+                    "context": project_context
+                })
 
         results = []
 
         for responsibility in responsibilities:
 
-            best_score = 0.0
-            best_project = None
-            best_evidence = []
-            best_coverage = 0.0
-            best_combined_score = 0.0
-
-            responsibility_lower = responsibility.lower()
-
             required_concepts = []
 
-            # Identify concepts explicitly mentioned in the responsibility.
+            # Identify concepts explicitly present in the responsibility.
             for concept, terms in concept_groups.items():
+
                 if any(
-                    self._contains_keyword(responsibility_lower, term)
+                    self._contains_keyword(responsibility, term)
                     for term in terms
                 ):
                     required_concepts.append(concept)
 
-            for project in projects:
+            best_score = 0.0
+            best_coverage = 0.0
+            best_combined_score = 0.0
 
-                project_text = self._extract_project_text(project)
-                project_lower = project_text.lower()
+            best_evidence = None
+            best_project = None
+            best_keywords = []
 
-                score = self.calculate_similarity(
-                    project_text,
-                    responsibility
-                )
+            for candidate in project_evidence:
 
-                evidence = []
+                evidence_text = candidate["text"]
+                project_context = candidate["context"]
+
+                # A technology name alone is not implementation evidence.
+                if self._is_technology_only_evidence(evidence_text):
+                    continue
+
+                # Web responsibilities require web-related evidence.
+                if self._requires_web_evidence(responsibility):
+
+                    if self._is_mobile_only_context(project_context):
+                        continue
+
+                # Android/mobile testing cannot prove frontend web testing.
+                if (
+                    self._contains_keyword(
+                        responsibility,
+                        "frontend testing"
+                    )
+                    or self._contains_keyword(
+                        responsibility,
+                        "frontend applications"
+                    )
+                    or self._contains_keyword(
+                        responsibility,
+                        "web testing"
+                    )
+                ) and self._is_android_testing_evidence(evidence_text):
+
+                    continue
+
+                # Find explicit concept evidence in this statement.
+                matched_concepts = []
+                matched_keywords = []
 
                 for concept in required_concepts:
-                    matched_terms = [
-                        term for term in concept_groups[concept]
-                        if self._contains_keyword(project_lower, term)
+
+                    concept_matches = [
+                        term
+                        for term in concept_groups[concept]
+                        if self._contains_keyword(
+                            evidence_text,
+                            term
+                        )
                     ]
 
-                    if matched_terms:
-                        evidence.extend(matched_terms)
+                    if concept_matches:
+                        matched_concepts.append(concept)
+                        matched_keywords.extend(concept_matches)
 
                 coverage = (
-                    len(set(
-                        concept for concept in required_concepts
-                        if any(
-                            self._contains_keyword(project_lower, term)
-                            for term in concept_groups[concept]
-                        )
-                    )) / len(required_concepts)
+                    len(matched_concepts) / len(required_concepts)
                     if required_concepts else 0.0
                 )
 
-                # Prefer projects with stronger combined evidence.
+                # Compare individual evidence with the responsibility.
+                similarity = self.calculate_similarity(
+                    evidence_text,
+                    responsibility
+                )
+
+                # Combine semantic relevance and explicit evidence.
                 combined_score = (
-                    score * 0.60 + coverage * 0.40
-                    if required_concepts else score
+                    similarity * 0.60 + coverage * 0.40
+                    if required_concepts
+                    else similarity
                 )
 
                 if combined_score > best_combined_score:
+
                     best_combined_score = combined_score
-                    best_score = score
-                    best_project = project_text
-                    best_evidence = list(set(evidence))
+                    best_score = similarity
                     best_coverage = coverage
 
-            # Require both semantic relevance and explicit evidence.
-            matched = (
-                best_score >= threshold
-                and (
-                    best_coverage >= 0.70
-                    if required_concepts
-                    else False
+                    best_evidence = evidence_text
+                    best_project = candidate["project"]
+
+                    best_keywords = sorted(
+                        set(matched_keywords)
+                    )
+
+            # Keep the original semantic threshold.
+            if required_concepts:
+                matched = (
+                    best_score >= threshold
+                    and best_coverage >= 0.70
                 )
-            )
+            else:
+                matched = best_score >= threshold
+
+            print("\n--- RESPONSIBILITY EVIDENCE ---")
+            print("Responsibility:", responsibility)
+            print("Required concepts:", required_concepts)
+            print("Selected project:", best_project)
+            print("Selected evidence:", best_evidence)
+            print("Evidence keywords:", best_keywords)
+            print("Similarity:", best_score)
+            print("Coverage:", best_coverage)
+            print("Combined score:", best_combined_score)
+            print("Final match:", matched)
 
             results.append({
                 "responsibility": responsibility,
                 "similarity": best_score,
                 "keyword_coverage": round(best_coverage, 4),
                 "matched": matched,
-                "evidence_keywords": best_evidence,
-                "evidence": best_project
+                "evidence_keywords": best_keywords,
+                "evidence": best_evidence,
+                "project": best_project
             })
 
         return results
 
-    @staticmethod
-    def _extract_project_text(project) -> str:
-        """Extract meaningful project details from dictionaries or strings."""
-
-        if isinstance(project, dict):
-            return " ".join(
-                str(value)
-                for key, value in project.items()
-                if key.lower() not in {"id", "url", "image"}
-                and value is not None
-            )
-
-        return str(project)
 
 semantic_service = SemanticService()

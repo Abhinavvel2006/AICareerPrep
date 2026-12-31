@@ -18,16 +18,31 @@ export default function ATSResults({ result }) {
   const tools = matching.tools_and_technologies || {}
   const jobRequirementScore = breakdown.required_skills ?? 0
 
-  const matchedSkills = [
+  // Combine categories and remove duplicate skill names.
+  const uniqueSkills = (skills) => {
+    const seen = new Set()
+
+    return skills.filter((skill) => {
+      const normalized = skill.trim().toLowerCase()
+
+      if (seen.has(normalized)) return false
+
+      seen.add(normalized)
+      return true
+    })
+  }
+
+  const matchedSkills = uniqueSkills([
     ...(required.matched || []),
     ...(preferred.matched || []),
     ...(tools.matched || []),
-  ]
-  const missingSkills = [
+  ])
+
+  const missingSkills = uniqueSkills([
     ...(required.missing || []),
     ...(preferred.missing || []),
     ...(tools.missing || []),
-  ]
+  ])
 
   return (
     <section className="results-section" aria-live="polite">

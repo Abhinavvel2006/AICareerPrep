@@ -94,23 +94,27 @@ class MatchingService:
             "reactjs": "react.js",
             "nodejs": "node.js",
             "expressjs": "express.js",
+
+            # Responsive web design terminology
+            "responsive web design": "responsive design",
+            "responsive website": "responsive design",
+            "responsive websites": "responsive design",
+            "mobile friendly": "responsive design",
+            "mobile-friendly": "responsive design",
+            "mobile responsive": "responsive design",
+            "mobile responsiveness": "responsive design",
         }
 
         normalized = MatchingService._normalize(text)
 
         for alias, canonical in aliases.items():
-
             pattern = (
                 r"(?<![a-z0-9])"
-                + re.escape(alias)
+                + re.escape(MatchingService._normalize(alias))
                 + r"(?![a-z0-9])"
             )
 
-            normalized = re.sub(
-                pattern,
-                canonical,
-                normalized
-            )
+            normalized = re.sub(pattern, canonical, normalized)
 
         return normalized
 
@@ -140,19 +144,23 @@ class MatchingService:
         matched = []
         missing = []
 
-        # Normalize the entire resume text first
         normalized_resume = MatchingService._canonicalize_text(
             resume_text
         )
 
+        # Normalize and remove duplicate job skills.
+        unique_skills = []
+        seen = set()
+
         for skill in job_skills:
+            canonical_skill = MatchingService._canonicalize_text(skill)
 
-            # Normalize each required skill
-            normalized_skill = MatchingService._canonicalize_text(
-                skill
-            )
+            if canonical_skill not in seen:
+                seen.add(canonical_skill)
+                unique_skills.append((skill, canonical_skill))
 
-            # Match canonical skill against canonical resume
+        for skill, normalized_skill in unique_skills:
+
             if MatchingService._contains_term(
                 normalized_resume,
                 normalized_skill
@@ -251,7 +259,7 @@ class MatchingService:
 
         experience_text = MatchingService._canonicalize_text(
             MatchingService._collect_text(
-                resume.get("experiences", [])
+                resume.get("experience", [])
             )
         )
 
@@ -401,12 +409,51 @@ class MatchingService:
         # Project and responsibility matching
         responsibilities = job.get("responsibilities", [])
 
-        # Hybrid semantic + keyword project matching
+        # Combine project and internship experience evidence.
+        projects = resume.get("projects", [])
+        experiences = resume.get("experience", [])
+
+        combined_evidence = list(projects)
+
+        for experience in experiences:
+            experience_data = (
+                experience.model_dump()
+                if hasattr(experience, "model_dump")
+                else experience
+            )
+
+            if not isinstance(experience_data, dict):
+                continue
+
+            role = experience_data.get("role") or "Internship"
+            company = experience_data.get("company") or ""
+
+            description = experience_data.get("description", [])
+
+            if isinstance(description, str):
+                description = [description]
+
+            combined_evidence.append({
+                "name": f"Experience: {role} at {company}",
+                "technologies": [],
+                "description": description,
+            })
+
+        # Hybrid semantic + keyword matching using both projects and experience.
         project_evidence = semantic_service.hybrid_match_responsibilities(
-            projects=resume.get("projects", []),
+            projects=combined_evidence,
             responsibilities=responsibilities,
             threshold=0.70
         )
+        print("\n--- PROJECT MATCHING DEBUG ---")
+
+        for item in project_evidence:
+            print("\nResponsibility:", item["responsibility"])
+            print("Similarity:", item["similarity"])
+            print("Keyword coverage:", item["keyword_coverage"])
+            print("Matched:", item["matched"])
+            print("Evidence:", item["evidence"])
+            print("Evidence keywords:", item["evidence_keywords"])
 
         # Convert hybrid results into the existing SkillMatch schema
         project_match = SkillMatch(
