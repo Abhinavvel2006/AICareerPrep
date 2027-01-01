@@ -1,7 +1,10 @@
+import json
+
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
@@ -12,6 +15,7 @@ from app.schemas.interview import (
     InterviewStartRequest,
 )
 from app.services.gemini_service import gemini_service
+
 
 
 router = APIRouter(prefix="/api/interview", tags=["Mock Interview"])
@@ -140,107 +144,159 @@ async def submit_answer(
     db: Session = Depends(get_db),
 ):
     state = _sessions.get(request.session_id)
+
     if state is None:
-        raise HTTPException(status_code=404, detail="Interview session is not available.")
+        raise HTTPException(
+            status_code=404,
+            detail="Interview session is not available.",
+        )
+
+    answer_text = request.answer_text.strip()
+
+    if not answer_text:
+        raise HTTPException(
+            status_code=422,
+            detail="Answer cannot be empty.",
+        )
 
     expires_at = datetime.fromisoformat(state["expires_at"])
+
     if datetime.now(timezone.utc) >= expires_at:
         state["status"] = "expired"
-        raise HTTPException(status_code=410, detail="The interview time limit has expired.")
+        raise HTTPException(
+            status_code=410,
+            detail="The interview time limit has expired.",
+        )
 
     questions = state["questions"]
-    question = None
+
+    # Identify the requested question.
     if request.question_id is not None:
         question = next(
-            (item for item in questions if item["question_id"] == request.question_id),
+            (
+                item for item in questions
+                if item["question_id"] == request.question_id
+            ),
             None,
         )
     elif request.question_number is not None:
         question = next(
-            (item for item in questions if item["question_number"] == request.question_number),
+            (
+                item for item in questions
+                if item["question_number"] == request.question_number
+            ),
             None,
         )
     else:
         next_number = len(state["answers"]) + 1
         question = next(
-            (item for item in questions if item["question_number"] == next_number),
+            (
+                item for item in questions
+                if item["question_number"] == next_number
+            ),
             None,
         )
 
     if question is None:
-        raise HTTPException(status_code=404, detail="Interview question was not found.")
+        raise HTTPException(
+            status_code=404,
+            detail="Interview question was not found.",
+        )
 
+    # Prevent duplicate submissions.
     if any(
         item["question_id"] == question["question_id"]
         for item in state["answers"]
     ):
-        raise HTTPException(status_code=409, detail="This question has already been answered.")
+        raise HTTPException(
+            status_code=409,
+            detail="This question has already been answered.",
+        )
 
+    # STEP 1: Evaluate before saving the answer.
+    try:
+        evaluation = await run_in_threadpool(
+            gemini_service.evaluate_interview_answer,
+            question["question_text"],
+            answer_text,
+            question["category"],
+            state.get("resume_analysis"),
+            state.get("job_analysis"),
+        )
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Gemini answer evaluation failed. Please retry.",
+        ) from error
+
+    # STEP 2: Save answer after successful evaluation.
     try:
         answer_result = call_procedure(
             db,
             "sp_save_interview_answer",
             question["question_id"],
-            request.answer_text.strip(),
+            answer_text,
         )
+
         answer_id = _answer_id(answer_result)
-    except HTTPException:
-        raise
+
     except Exception as error:
         raise HTTPException(
             status_code=500,
             detail="Interview answer database operation failed.",
         ) from error
 
+    # STEP 3: Save evaluation.
     try:
-        evaluation = gemini_service.evaluate_interview_answer(
-            question["question_text"],
-            request.answer_text.strip(),
-            question["category"],
-            state.get("resume_analysis"),
-            state.get("job_analysis"),
-        )
         evaluation_result = call_procedure(
             db,
             "sp_save_interview_evaluation",
             answer_id,
-            __import__("json").dumps(evaluation, ensure_ascii=False),
+            json.dumps(evaluation, ensure_ascii=False),
         )
+
         evaluation_id = None
+
         if evaluation_result:
             evaluation_id = evaluation_result.get(
                 "evaluation_id",
-                evaluation_result.get("interview_evaluation_id", evaluation_result.get("id")),
+                evaluation_result.get(
+                    "interview_evaluation_id",
+                    evaluation_result.get("id"),
+                ),
             )
+
     except Exception as error:
         raise HTTPException(
-            status_code=502,
-            detail="Interview answer evaluation or database operation failed.",
+            status_code=500,
+            detail=(
+                "Answer was saved, but evaluation could not be "
+                "saved. Database recovery is required."
+            ),
         ) from error
 
+    # STEP 4: Update active session only after DB operations succeed.
     answer_record = {
         "answer_id": answer_id,
         "question_id": question["question_id"],
         "question_number": question["question_number"],
-        "answer_text": request.answer_text.strip(),
+        "answer_text": answer_text,
         "evaluation": evaluation,
         "evaluation_id": evaluation_id,
     }
+
     state["answers"].append(answer_record)
     state["evaluations"].append(evaluation)
 
     progress = len(state["answers"])
-    next_question = (
-        next(
-            (
-                item
-                for item in questions
-                if item["question_number"] == progress + 1
-            ),
-            None,
-        )
-        if progress < TOTAL_QUESTIONS
-        else None
+
+    next_question = next(
+        (
+            item for item in questions
+            if item["question_number"] == progress + 1
+        ),
+        None,
     )
 
     return {

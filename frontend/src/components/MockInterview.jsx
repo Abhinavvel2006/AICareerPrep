@@ -1,261 +1,345 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, Clock3, Send } from 'lucide-react'
-import UploadCard from './UploadCard'
-import { careerPrepApi } from '../services/api'
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, Clock3 } from "lucide-react";
+import UploadCard from "./UploadCard";
+import { careerPrepApi } from "../services/api";
 
-const SESSION_KEY = 'careerprep-interview-end'
-const SESSION_ID_KEY = 'careerprep-interview-session-id'
-const DURATION_SECONDS = 30 * 60
+const SESSION_KEY = "careerprep-interview-end";
+const SESSION_ID_KEY = "careerprep-interview-session-id";
+const DURATION_SECONDS = 30 * 60;
 
 export default function MockInterview() {
   const [sessionState] = useState(() => {
-    const savedEnd = Number(localStorage.getItem(SESSION_KEY))
+    const savedEnd = Number(localStorage.getItem(SESSION_KEY));
     if (!savedEnd) {
-      return { started: false, completed: false, secondsLeft: DURATION_SECONDS }
+      return {
+        started: false,
+        completed: false,
+        secondsLeft: DURATION_SECONDS,
+      };
     }
-    const remaining = Math.max(0, Math.ceil((savedEnd - Date.now()) / 1000))
-    return { started: remaining > 0, completed: remaining === 0, secondsLeft: remaining }
-  })
-  const [started, setStarted] = useState(sessionState.started)
-  const [completed, setCompleted] = useState(sessionState.completed)
-  const [secondsLeft, setSecondsLeft] = useState(sessionState.secondsLeft)
-  const [answer, setAnswer] = useState('')
-  const [progress, setProgress] = useState(0)
-  const [messages, setMessages] = useState([])
-  const [resumeFile, setResumeFile] = useState(null)
-  const [jobFile, setJobFile] = useState(null)
-  const [jobText, setJobText] = useState('')
-  const [resumeError, setResumeError] = useState('')
-  const [jobError, setJobError] = useState('')
-  const [requestError, setRequestError] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [preparation, setPreparation] = useState(null)
-  const [atsResultId, setAtsResultId] = useState(null)
-  const [resumeAnalysis, setResumeAnalysis] = useState(null)
-  const [jobAnalysis, setJobAnalysis] = useState(null)
-  const [sessionId, setSessionId] = useState(() => Number(localStorage.getItem(SESSION_ID_KEY)) || null)
-  const [currentQuestion, setCurrentQuestion] = useState(null)
-  const [report, setReport] = useState(null)
-  const chatRef = useRef(null)
+    const remaining = Math.max(0, Math.ceil((savedEnd - Date.now()) / 1000));
+    return {
+      started: remaining > 0,
+      completed: remaining === 0,
+      secondsLeft: remaining,
+    };
+  });
+
+  const [started, setStarted] = useState(sessionState.started);
+  const [completed, setCompleted] = useState(sessionState.completed);
+  const [secondsLeft, setSecondsLeft] = useState(sessionState.secondsLeft);
+  const [answer, setAnswer] = useState("");
+  const [progress, setProgress] = useState(0);
+  const [messages, setMessages] = useState([]);
+  const [resumeFile, setResumeFile] = useState(null);
+  const [jobFile, setJobFile] = useState(null);
+  const [jobText, setJobText] = useState("");
+  const [resumeError, setResumeError] = useState("");
+  const [jobError, setJobError] = useState("");
+  const [requestError, setRequestError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [preparation, setPreparation] = useState(null);
+  const [atsResultId, setAtsResultId] = useState(null);
+  const [resumeAnalysis, setResumeAnalysis] = useState(null);
+  const [jobAnalysis, setJobAnalysis] = useState(null);
+  const [sessionId, setSessionId] = useState(
+    () => Number(localStorage.getItem(SESSION_ID_KEY)) || null,
+  );
+
+  const [currentQuestion, setCurrentQuestion] = useState(null);
+  const [report, setReport] = useState(null);
+  const chatRef = useRef(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!started || completed) return undefined
+    if (!started || completed) return undefined;
     const interval = window.setInterval(() => {
-      const savedEnd = Number(localStorage.getItem(SESSION_KEY))
-      const remaining = savedEnd ? Math.max(0, Math.ceil((savedEnd - Date.now()) / 1000)) : 0
-      setSecondsLeft(remaining)
+      const savedEnd = Number(localStorage.getItem(SESSION_KEY));
+      const remaining = savedEnd
+        ? Math.max(0, Math.ceil((savedEnd - Date.now()) / 1000))
+        : 0;
+      setSecondsLeft(remaining);
       if (remaining === 0) {
-        setCompleted(true)
-        setStarted(false)
+        setCompleted(true);
+        setStarted(false);
         if (sessionId) {
-          careerPrepApi.completeInterview(sessionId)
+          careerPrepApi
+            .completeInterview(sessionId)
             .then((response) => setReport(response.data.report))
-            .catch(() => undefined)
+            .catch(() => undefined);
         }
       }
-    }, 1000)
-    return () => window.clearInterval(interval)
-  }, [started, completed, sessionId])
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [started, completed, sessionId]);
 
   useEffect(() => {
-    if (!sessionId) return
-    careerPrepApi.getInterviewSession(sessionId)
+    if (!sessionId) return;
+    careerPrepApi
+      .getInterviewSession(sessionId)
       .then((response) => {
-        const session = response.data.session
-        setSecondsLeft(session.seconds_left)
-        setProgress(session.answers.length)
-        setMessages(
-          session.questions.map((question) => (
-            { role: 'ai', text: `Question ${question.question_number}: ${question.question_text}`, questionId: question.question_id }
-          )),
-        )
+        const session = response.data.session;
+
+        setSecondsLeft(session.seconds_left);
+        setProgress(session.answers.length);
+
+        // Find the first unanswered question.
         const nextQuestion = session.questions.find(
-          (question) => !session.answers.some((item) => item.question_id === question.question_id),
-        )
-        setCurrentQuestion(nextQuestion || null)
-        if (session.status === 'completed' && session.report) {
-          setReport(session.report)
-          setCompleted(true)
-          setStarted(false)
-        } else if (session.status === 'expired' || session.seconds_left === 0) {
-          setCompleted(true)
-          setStarted(false)
+          (question) =>
+            !session.answers.some(
+              (item) => item.question_id === question.question_id,
+            ),
+        );
+
+        setCurrentQuestion(nextQuestion || null);
+
+        // Restore only the current question, not all 15 questions.
+        if (nextQuestion) {
+          setMessages([
+            {
+              role: "ai",
+              text: `Question ${nextQuestion.question_number}: ${nextQuestion.question_text}`,
+              questionId: nextQuestion.question_id,
+            },
+          ]);
+        } else {
+          setMessages([]);
+        }
+
+        if (session.status === "completed" && session.report) {
+          setReport(session.report);
+          setCompleted(true);
+          setStarted(false);
+        } else if (session.status === "expired" || session.seconds_left === 0) {
+          setCompleted(true);
+          setStarted(false);
         }
       })
-      .catch(() => undefined)
-  }, [sessionId])
+      .catch(() => undefined);
+  }, [sessionId]);
 
   useEffect(() => {
-    chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' })
-  }, [messages])
+    chatRef.current?.scrollTo({
+      top: chatRef.current.scrollHeight,
+      behavior: "smooth",
+    });
+  }, [messages]);
 
   const time = useMemo(() => {
-    const minutes = Math.floor(secondsLeft / 60)
-    const seconds = secondsLeft % 60
-    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-  }, [secondsLeft])
-
+    const minutes = Math.floor(secondsLeft / 60);
+    const seconds = secondsLeft % 60;
+    return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  }, [secondsLeft]);
+  
   const validatePdf = (file) => {
-    if (!file) return ''
-    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      return 'Only PDF files are supported.'
+    if (!file) return "";
+    if (
+      file.type !== "application/pdf" &&
+      !file.name.toLowerCase().endsWith(".pdf")
+    ) {
+      return "Only PDF files are supported.";
     }
-    return ''
-  }
+    return "";
+  };
 
   const getErrorMessage = (error) => {
-    const detail = error?.response?.data?.detail
-    if (typeof detail === 'string') return detail
-    if (Array.isArray(detail)) return detail.map((item) => item.msg).join(', ')
-    return error?.message || 'Could not prepare the interview.'
-  }
+    const detail = error?.response?.data?.detail;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) return detail.map((item) => item.msg).join(", ");
+    return error?.message || "Could not prepare the interview.";
+  };
 
   const prepareInterview = async () => {
-    setRequestError('')
-    setPreparation(null)
+    setRequestError("");
+    setPreparation(null);
 
-    const resumeValidation = validatePdf(resumeFile)
-    const jobValidation = validatePdf(jobFile)
-    setResumeError(resumeValidation)
-    setJobError(jobValidation)
+    const resumeValidation = validatePdf(resumeFile);
+    const jobValidation = validatePdf(jobFile);
+    setResumeError(resumeValidation);
+    setJobError(jobValidation);
 
-    const hasJobText = Boolean(jobText.trim())
-    const hasJobPdf = Boolean(jobFile)
+    const hasJobText = Boolean(jobText.trim());
+    const hasJobPdf = Boolean(jobFile);
     if (!resumeFile) {
-      setRequestError('Select a resume PDF.')
-      return
+      setRequestError("Select a resume PDF.");
+      return;
     }
-    if (resumeValidation || jobValidation) return
+    if (resumeValidation || jobValidation) return;
     if (hasJobText === hasJobPdf) {
-      setRequestError('Provide the job requirements as text or upload one PDF, not both.')
-      return
+      setRequestError(
+        "Provide the job requirements as text or upload one PDF, not both.",
+      );
+      return;
     }
 
-    setLoading(true)
+    setLoading(true);
     try {
-      await careerPrepApi.uploadResume(resumeFile)
-      const resumeResponse = await careerPrepApi.analyzeResume(resumeFile)
+      await careerPrepApi.uploadResume(resumeFile);
+      const resumeResponse = await careerPrepApi.analyzeResume(resumeFile);
       const jobResponse = hasJobPdf
         ? await careerPrepApi.analyzeJob(jobFile)
-        : await careerPrepApi.analyzeJobText(jobText.trim())
+        : await careerPrepApi.analyzeJobText(jobText.trim());
       const matchingResponse = await careerPrepApi.analyzeMatching(
         resumeResponse.data.resume_id,
         jobResponse.data.job_requirement_id,
         resumeResponse.data.analysis,
         jobResponse.data.analysis,
-      )
-      setPreparation(matchingResponse.data.matching)
-      setAtsResultId(matchingResponse.data.ats_result_id)
-      setResumeAnalysis(resumeResponse.data.analysis)
-      setJobAnalysis(jobResponse.data.analysis)
+      );
+      setPreparation(matchingResponse.data.matching);
+      setAtsResultId(matchingResponse.data.ats_result_id);
+      setResumeAnalysis(resumeResponse.data.analysis);
+      setJobAnalysis(jobResponse.data.analysis);
     } catch (error) {
-      setRequestError(getErrorMessage(error))
+      setRequestError(getErrorMessage(error));
     } finally {
-      setLoading(false)
+      setLoading(false);
     }
-  }
+  };
 
   const startInterview = async () => {
-    if (!preparation || !atsResultId) return
-    setLoading(true)
-    setRequestError('')
+    if (!preparation || !atsResultId) return;
+    setLoading(true);
+    setRequestError("");
     try {
       const response = await careerPrepApi.startInterview(
         atsResultId,
         resumeAnalysis,
         jobAnalysis,
         preparation,
-      )
-      const session = response.data.session
-      const end = new Date(session.expires_at).getTime()
-      localStorage.setItem(SESSION_KEY, String(end))
-      localStorage.setItem(SESSION_ID_KEY, String(session.session_id))
-      setSessionId(session.session_id)
-      setStarted(true)
-      setCompleted(false)
-      setSecondsLeft(DURATION_SECONDS)
-      setProgress(0)
-      setCurrentQuestion(response.data.question)
-      setMessages([{
-        role: 'ai',
-        text: `Question 1: ${response.data.question.question_text}`,
-      }])
+      );
+      const session = response.data.session;
+      const end = new Date(session.expires_at).getTime();
+      localStorage.setItem(SESSION_KEY, String(end));
+      localStorage.setItem(SESSION_ID_KEY, String(session.session_id));
+      setSessionId(session.session_id);
+      setStarted(true);
+      setCompleted(false);
+      setSecondsLeft(DURATION_SECONDS);
+      setProgress(0);
+      setCurrentQuestion(response.data.question);
+      setMessages([
+        {
+          role: "ai",
+          text: `Question 1: ${response.data.question.question_text}`,
+        },
+      ]);
     } catch (error) {
-      setRequestError(getErrorMessage(error))
+      setRequestError(getErrorMessage(error));
     } finally {
-      setLoading(false)
+      setLoading(false);
     }
-  }
+  };
 
   const sendAnswer = async (event) => {
-    event.preventDefault()
-    const text = answer.trim()
-    if (!text || !started || completed || !currentQuestion || !sessionId) return
-    setLoading(true)
-    setRequestError('')
+    event.preventDefault();
+    if (isSubmitting) return;
+
+    const text = answer.trim();
+    if (!text || !started || completed || !currentQuestion || !sessionId)
+      return;
+
+    setIsSubmitting(true);
+    setLoading(true);
+    setRequestError("");
     try {
       const response = await careerPrepApi.submitInterviewAnswer(
         sessionId,
         currentQuestion.question_id,
         text,
-      )
-      const evaluation = response.data.evaluation
+      );
+      const evaluation = response.data.evaluation;
       setMessages((current) => [
         ...current,
-        { role: 'user', text },
+        { role: "user", text },
         {
-          role: 'ai',
-          text: `${evaluation.feedback || 'Answer evaluated.'} Score: ${evaluation.score}/100`,
+          role: "ai",
+          text: `${evaluation.feedback || "Answer evaluated."} Score: ${evaluation.score}/100`,
         },
-      ])
-      setProgress(response.data.progress)
-      setCurrentQuestion(response.data.next_question)
+      ]);
+      setProgress(response.data.progress);
+      setCurrentQuestion(response.data.next_question);
       if (response.data.next_question) {
         setMessages((current) => [
           ...current,
           {
-            role: 'ai',
+            role: "ai",
             text: `Question ${response.data.next_question.question_number}: ${response.data.next_question.question_text}`,
           },
-        ])
+        ]);
       }
       if (response.data.completed) {
-        const reportResponse = await careerPrepApi.completeInterview(sessionId)
-        setReport(reportResponse.data.report)
-        setCompleted(true)
-        setStarted(false)
+        const reportResponse = await careerPrepApi.completeInterview(sessionId);
+        setReport(reportResponse.data.report);
+        setCompleted(true);
+        setStarted(false);
       }
+      setAnswer("");
     } catch (error) {
-      setRequestError(getErrorMessage(error))
+      setRequestError(getErrorMessage(error));
+      console.error("Answer submission failed:", error);
     } finally {
-      setLoading(false)
+      setLoading(false);
+      setIsSubmitting(false);
     }
-    setAnswer('')
-  }
+  };
 
   const resetInterview = () => {
-    localStorage.removeItem(SESSION_KEY)
-    localStorage.removeItem(SESSION_ID_KEY)
-    setStarted(false)
-    setCompleted(false)
-    setSecondsLeft(DURATION_SECONDS)
-    setProgress(0)
-    setMessages([])
-    setSessionId(null)
-    setCurrentQuestion(null)
-    setReport(null)
-  }
+    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_ID_KEY);
+    setStarted(false);
+    setCompleted(false);
+    setSecondsLeft(DURATION_SECONDS);
+    setProgress(0);
+    setMessages([]);
+    setSessionId(null);
+    setCurrentQuestion(null);
+    setReport(null);
+  };
+
+  // Combine and deduplicate skill categories.
+  const getUniqueSkills = (...categories) => {
+    const skills = categories.flat();
+
+    return [...new Map(
+      skills
+        .filter((skill) => typeof skill === "string" && skill.trim())
+        .map((skill) => [skill.trim().toLowerCase(), skill.trim()])
+    ).values()];
+  };
+
+  const matchedSkills = getUniqueSkills(
+    preparation?.required_skills?.matched || [],
+    preparation?.preferred_skills?.matched || [],
+    preparation?.tools_and_technologies?.matched || []
+  );
+
+  const missingSkills = getUniqueSkills(
+    preparation?.required_skills?.missing || [],
+    preparation?.preferred_skills?.missing || [],
+    preparation?.tools_and_technologies?.missing || []
+  );
 
   return (
     <div className="interview-page">
       <div className="section-heading interview-heading">
-        <div><span className="eyebrow">Practice session</span><h1>Mock Interview</h1></div>
-        <div className="timer" aria-label={`${time} remaining`}><Clock3 size={17} /><strong>{time}</strong></div>
+        <div>
+          <span className="eyebrow">Practice session</span>
+          <h1>Mock Interview</h1>
+        </div>
+        <div className="timer" aria-label={`${time} remaining`}>
+          <Clock3 size={17} />
+          <strong>{time}</strong>
+        </div>
       </div>
 
       <div className="progress-row">
-        <div><span>Progress</span><strong>{progress} / 15</strong></div>
-        <div className="progress-track"><span style={{ width: `${(progress / 15) * 100}%` }} /></div>
+        <div>
+          <span>Progress</span>
+          <strong>{progress} / 15</strong>
+        </div>
+        <div className="progress-track">
+          <span style={{ width: `${(progress / 15) * 100}%` }} />
+        </div>
       </div>
 
       {!started && !completed && (
@@ -264,57 +348,90 @@ export default function MockInterview() {
             <UploadCard
               title="Upload Resume"
               file={resumeFile}
-              onChange={(file) => { setResumeFile(file); setResumeError(validatePdf(file)) }}
+              onChange={(file) => {
+                setResumeFile(file);
+                setResumeError(validatePdf(file));
+              }}
               inputId="interview-resume-pdf"
               error={resumeError}
             />
             <UploadCard
               title="Upload Job Requirements"
               file={jobFile}
-              onChange={(file) => { setJobFile(file); setJobError(validatePdf(file)); if (file) setJobText('') }}
+              onChange={(file) => {
+                setJobFile(file);
+                setJobError(validatePdf(file));
+                if (file) setJobText("");
+              }}
               inputId="interview-job-pdf"
               error={jobError}
             />
           </div>
-          <div className="job-text-divider"><span>or paste job requirements</span></div>
+          <div className="job-text-divider">
+            <span>or paste job requirements</span>
+          </div>
           <label className="job-text-field">
             <textarea
               value={jobText}
-              onChange={(event) => { setJobText(event.target.value); if (event.target.value) setJobFile(null) }}
+              onChange={(event) => {
+                setJobText(event.target.value);
+                if (event.target.value) setJobFile(null);
+              }}
               placeholder="Paste the job title, responsibilities, required skills, and qualifications..."
             />
           </label>
-          {requestError && <div className="error-banner"><AlertCircle size={17} /><span>{requestError}</span></div>}
-          <button type="button" className="primary-button analyze-button" onClick={prepareInterview} disabled={loading}>
-            {loading ? 'Analyzing resume and job requirements…' : 'Prepare Interview'}
+          {requestError && (
+            <div className="error-banner">
+              <AlertCircle size={17} />
+              <span>{requestError}</span>
+            </div>
+          )}
+          <button
+            type="button"
+            className="primary-button analyze-button"
+            onClick={prepareInterview}
+            disabled={loading}
+          >
+            {loading
+              ? "Analyzing resume and job requirements…"
+              : "Prepare Interview"}
           </button>
 
           {preparation && (
             <div className="interview-preparation">
               <div className="preparation-scores">
-                <div><span>Job match score</span><strong>{preparation.ats_score}%</strong></div>
-                <div><span>Eligibility</span><strong>{preparation.eligibility}</strong></div>
+                <div>
+                  <span>Job match score</span>
+                  <strong>{preparation.ats_score}%</strong>
+                </div>
+                <div>
+                  <span>Eligibility</span>
+                  <strong>{preparation.eligibility}</strong>
+                </div>
               </div>
               <div className="preparation-grid">
                 <article>
                   <h3>Matched skills</h3>
-                  <p>{[
-                    ...(preparation.required_skills?.matched || []),
-                    ...(preparation.preferred_skills?.matched || []),
-                    ...(preparation.tools_and_technologies?.matched || []),
-                  ].join(', ') || 'No matched skills returned.'}</p>
+                  <p>
+                    {matchedSkills.join(", ") || "No matched skills returned."}
+                  </p>
                 </article>
                 <article>
                   <h3>Missing skills</h3>
-                  <p>{[
-                    ...(preparation.required_skills?.missing || []),
-                    ...(preparation.preferred_skills?.missing || []),
-                    ...(preparation.tools_and_technologies?.missing || []),
-                  ].join(', ') || 'No missing skills returned.'}</p>
+                  <p>
+                    {missingSkills.join(", ") || "No missing skills returned."}
+                  </p>
                 </article>
               </div>
-              <button type="button" className="primary-button" onClick={startInterview} disabled={loading}>
-                {loading ? 'Generating interview questions…' : 'Start 30-minute interview'}
+              <button
+                type="button"
+                className="primary-button"
+                onClick={startInterview}
+                disabled={loading}
+              >
+                {loading
+                  ? "Generating interview questions…"
+                  : "Start 30-minute interview"}
               </button>
             </div>
           )}
@@ -328,25 +445,51 @@ export default function MockInterview() {
           {report ? (
             <div className="interview-report">
               <div className="preparation-scores">
-                <div><span>Overall score</span><strong>{report.overall_score}%</strong></div>
-                <div><span>Readiness</span><strong>{report.readiness}</strong></div>
-                <div><span>Questions answered</span><strong>{report.questions_answered} / {report.total_questions}</strong></div>
+                <div>
+                  <span>Overall score</span>
+                  <strong>{report.overall_score}%</strong>
+                </div>
+                <div>
+                  <span>Readiness</span>
+                  <strong>{report.readiness}</strong>
+                </div>
+                <div>
+                  <span>Questions answered</span>
+                  <strong>
+                    {report.questions_answered} / {report.total_questions}
+                  </strong>
+                </div>
               </div>
               <div className="preparation-grid">
                 <article>
                   <h3>Strengths</h3>
-                  <p>{report.strengths?.join(', ') || 'No strengths reported.'}</p>
+                  <p>
+                    {report.strengths?.join(", ") || "No strengths reported."}
+                  </p>
                 </article>
                 <article>
                   <h3>Areas to improve</h3>
-                  <p>{report.improvements?.join(', ') || 'No improvement areas reported.'}</p>
+                  <p>
+                    {report.improvements?.join(", ") ||
+                      "No improvement areas reported."}
+                  </p>
                 </article>
               </div>
             </div>
           ) : (
-            <p>{progress >= 15 ? 'All planned responses were submitted.' : 'The 30-minute session ended.'}</p>
+            <p>
+              {progress >= 15
+                ? "All planned responses were submitted."
+                : "The 30-minute session ended."}
+            </p>
           )}
-          <button type="button" className="secondary-button" onClick={resetInterview}>Reset interview UI</button>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={resetInterview}
+          >
+            Reset interview UI
+          </button>
         </div>
       ) : started ? (
         <div className="chat-card">
@@ -357,17 +500,34 @@ export default function MockInterview() {
           <div className="chat-messages" ref={chatRef}>
             {messages.map((message, index) => (
               <div className={`chat-message ${message.role}`} key={index}>
-                <span>{message.role === 'ai' ? 'AI' : 'You'}</span>
+                <span>{message.role === "ai" ? "AI" : "You"}</span>
                 <p>{message.text}</p>
               </div>
             ))}
           </div>
+          {requestError && (
+            <div className="error-banner">
+              <AlertCircle size={17} />
+              <span>{requestError}</span>
+            </div>
+          )}
           <form className="answer-form" onSubmit={sendAnswer}>
-            <textarea value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Type your answer…" />
-            <button type="submit" className="send-button" aria-label="Send answer" disabled={!answer.trim() || loading}><Send size={18} /></button>
+            <textarea
+              value={answer}
+              onChange={(event) => setAnswer(event.target.value)}
+              placeholder="Type your answer…"
+            />
+            <button
+              type="submit"
+              className="send-button"
+              aria-label={isSubmitting ? "Evaluating answer" : "Submit answer"}
+              disabled={isSubmitting || !answer.trim()}
+            >
+              {isSubmitting ? "Evaluating..." : "Submit Answer"}
+            </button>
           </form>
         </div>
       ) : null}
     </div>
-  )
+  );
 }
