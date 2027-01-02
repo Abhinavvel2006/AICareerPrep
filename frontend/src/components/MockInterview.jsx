@@ -5,7 +5,18 @@ import { careerPrepApi } from "../services/api";
 
 const SESSION_KEY = "careerprep-interview-end";
 const SESSION_ID_KEY = "careerprep-interview-session-id";
+const PREPARATION_KEY = "careerprep-interview-preparation";
 const DURATION_SECONDS = 30 * 60;
+
+const getSavedPreparation = () => {
+  try {
+    const saved = localStorage.getItem(PREPARATION_KEY);
+    return saved ? JSON.parse(saved) : null;
+  } catch {
+    localStorage.removeItem(PREPARATION_KEY);
+    return null;
+  }
+};
 
 export default function MockInterview() {
   const [sessionState] = useState(() => {
@@ -38,10 +49,19 @@ export default function MockInterview() {
   const [jobError, setJobError] = useState("");
   const [requestError, setRequestError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [preparation, setPreparation] = useState(null);
-  const [atsResultId, setAtsResultId] = useState(null);
-  const [resumeAnalysis, setResumeAnalysis] = useState(null);
-  const [jobAnalysis, setJobAnalysis] = useState(null);
+  const [savedPreparation] = useState(getSavedPreparation);
+  const [preparation, setPreparation] = useState(
+    () => savedPreparation?.preparation || null,
+  );
+  const [atsResultId, setAtsResultId] = useState(
+    () => savedPreparation?.atsResultId || null,
+  );
+  const [resumeAnalysis, setResumeAnalysis] = useState(
+    () => savedPreparation?.resumeAnalysis || null,
+  );
+  const [jobAnalysis, setJobAnalysis] = useState(
+    () => savedPreparation?.jobAnalysis || null,
+  );
   const [sessionId, setSessionId] = useState(
     () => Number(localStorage.getItem(SESSION_ID_KEY)) || null,
   );
@@ -163,6 +183,10 @@ export default function MockInterview() {
   const prepareInterview = async () => {
     setRequestError("");
     setPreparation(null);
+    setAtsResultId(null);
+    setResumeAnalysis(null);
+    setJobAnalysis(null);
+    localStorage.removeItem(PREPARATION_KEY);
 
     const resumeValidation = validatePdf(resumeFile);
     const jobValidation = validatePdf(jobFile);
@@ -196,10 +220,22 @@ export default function MockInterview() {
         resumeResponse.data.analysis,
         jobResponse.data.analysis,
       );
-      setPreparation(matchingResponse.data.matching);
-      setAtsResultId(matchingResponse.data.ats_result_id);
-      setResumeAnalysis(resumeResponse.data.analysis);
-      setJobAnalysis(jobResponse.data.analysis);
+      const preparationData = {
+        preparation: matchingResponse.data.matching,
+        atsResultId: matchingResponse.data.ats_result_id,
+        resumeAnalysis: resumeResponse.data.analysis,
+        jobAnalysis: jobResponse.data.analysis,
+      };
+
+      localStorage.setItem(
+        PREPARATION_KEY,
+        JSON.stringify(preparationData),
+      );
+
+      setPreparation(preparationData.preparation);
+      setAtsResultId(preparationData.atsResultId);
+      setResumeAnalysis(preparationData.resumeAnalysis);
+      setJobAnalysis(preparationData.jobAnalysis);
     } catch (error) {
       setRequestError(getErrorMessage(error));
     } finally {
@@ -297,6 +333,7 @@ export default function MockInterview() {
   const resetInterview = () => {
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem(SESSION_ID_KEY);
+    localStorage.removeItem(PREPARATION_KEY);
     setStarted(false);
     setCompleted(false);
     setSecondsLeft(DURATION_SECONDS);
@@ -305,6 +342,10 @@ export default function MockInterview() {
     setSessionId(null);
     setCurrentQuestion(null);
     setReport(null);
+    setPreparation(null);
+    setAtsResultId(null);
+    setResumeAnalysis(null);
+    setJobAnalysis(null);
   };
 
   // Combine and deduplicate skill categories.
