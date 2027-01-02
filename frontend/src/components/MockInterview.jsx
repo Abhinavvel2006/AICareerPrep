@@ -112,33 +112,51 @@ export default function MockInterview() {
           session.answers.map((item) => [item.question_id, item]),
         );
         const restoredMessages = [];
+        let nextQuestion = null;
+
+        // Restore only the conversation reached by the candidate.
         for (const question of session.questions) {
           restoredMessages.push({
             role: "ai",
             text: `Question ${question.question_number}: ${question.question_text}`,
             questionId: question.question_id,
           });
+
           const savedAnswer = answeredByQuestion.get(question.question_id);
-          if (savedAnswer) {
-            restoredMessages.push({ role: "user", text: savedAnswer.answer_text });
-            const evaluation = savedAnswer.evaluation || {};
-            restoredMessages.push({
-              role: "ai",
-              text: `${evaluation.feedback || "Answer evaluated."} Score: ${evaluation.score ?? 0}/100`,
-            });
+          if (!savedAnswer) {
+            nextQuestion = question;
+            break;
           }
+
+          restoredMessages.push({ role: "user", text: savedAnswer.answer_text });
+          const evaluation = savedAnswer.evaluation || {};
+          restoredMessages.push({
+            role: "ai",
+            text: `${evaluation.feedback || "Answer evaluated."} Score: ${evaluation.score ?? 0}/100`,
+          });
         }
         setMessages(restoredMessages);
+        setCurrentQuestion(nextQuestion);
 
-        const nextQuestion = session.questions.find(
-          (question) => !answeredByQuestion.has(question.question_id),
-        );
-        setCurrentQuestion(nextQuestion || null);
+        const isFinished =
+          session.status === "completed" ||
+          session.status === "expired" ||
+          session.seconds_left === 0 ||
+          (!nextQuestion && session.answers.length >= session.questions.length);
 
-        if (session.status === "completed" || session.status === "expired" || session.seconds_left === 0) {
-          setReport(session.report || null);
+        if (isFinished) {
           setCompleted(true);
           setStarted(false);
+          if (session.report) {
+            setReport(session.report);
+          } else {
+            try {
+              const reportResponse = await careerPrepApi.getInterviewReport(sessionId);
+              setReport(reportResponse.data.report);
+            } catch {
+              setReport(null);
+            }
+          }
         } else if (session.status === "in_progress") {
           setStarted(true);
           setCompleted(false);
@@ -453,8 +471,12 @@ export default function MockInterview() {
             <div className="interview-preparation">
               <div className="preparation-scores">
                 <div>
-                  <span>Job match score</span>
+                  <span>ATS Compatibility Score</span>
                   <strong>{preparation.ats_score}%</strong>
+                </div>
+                <div>
+                  <span>Job Requirement Match</span>
+                  <strong>{preparation.matching_breakdown?.required_skills ?? "—"}%</strong>
                 </div>
                 <div>
                   <span>Eligibility</span>
