@@ -9,6 +9,18 @@ import Sidebar from "./components/Sidebar";
 import UploadCard from "./components/UploadCard";
 import { careerPrepApi } from "./services/api";
 
+const ATS_RESULT_KEY = "careerprep-ats-result";
+
+const getSavedATSResult = () => {
+  try {
+    const saved = localStorage.getItem(ATS_RESULT_KEY);
+    return saved ? JSON.parse(saved) : null;
+  } catch {
+    localStorage.removeItem(ATS_RESULT_KEY);
+    return null;
+  }
+};
+
 function App() {
   const [resumeFile, setResumeFile] = useState(null);
   const [jobFile, setJobFile] = useState(null);
@@ -18,7 +30,7 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [loadingStep, setLoadingStep] = useState("");
   const [requestError, setRequestError] = useState("");
-  const [atsResult, setAtsResult] = useState(null);
+  const [atsResult, setAtsResult] = useState(getSavedATSResult);
   const [theme, setTheme] = useState(
     () => localStorage.getItem("careerprep-theme") || "light",
   );
@@ -60,7 +72,6 @@ function App() {
 
   const analyze = async () => {
     setRequestError("");
-    setAtsResult(null);
 
     const resumeValidation = validatePdf(resumeFile);
     const jobValidation = validatePdf(jobFile);
@@ -80,6 +91,8 @@ function App() {
       return;
     }
 
+    setAtsResult(null);
+    localStorage.removeItem(ATS_RESULT_KEY);
     setLoading(true);
     try {
       setLoadingStep("Analyzing resume");
@@ -101,7 +114,9 @@ function App() {
         resumeResponse.data.analysis,
         jobResponse.data.analysis,
       );
-      setAtsResult(matchingResponse.data);
+      const result = matchingResponse.data;
+      localStorage.setItem(ATS_RESULT_KEY, JSON.stringify(result));
+      setAtsResult(result);
     } catch (error) {
       setRequestError(getErrorMessage(error));
     } finally {
