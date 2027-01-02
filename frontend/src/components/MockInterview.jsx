@@ -97,7 +97,7 @@ export default function MockInterview() {
     if (!sessionId) return;
     careerPrepApi
       .getInterviewSession(sessionId)
-      .then((response) => {
+      .then(async (response) => {
         const session = response.data.session;
 
         setSecondsLeft(session.seconds_left);
@@ -151,8 +151,13 @@ export default function MockInterview() {
             setReport(session.report);
           } else {
             try {
-              const reportResponse = await careerPrepApi.getInterviewReport(sessionId);
-              setReport(reportResponse.data.report);
+              if (session.answers.length >= session.questions.length) {
+                const completedResponse = await careerPrepApi.completeInterview(sessionId);
+                setReport(completedResponse.data.report);
+              } else {
+                const reportResponse = await careerPrepApi.getInterviewReport(sessionId);
+                setReport(reportResponse.data.report);
+              }
             } catch {
               setReport(null);
             }
