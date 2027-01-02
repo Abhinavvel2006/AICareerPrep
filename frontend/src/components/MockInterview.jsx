@@ -83,39 +83,50 @@ export default function MockInterview() {
         setSecondsLeft(session.seconds_left);
         setProgress(session.answers.length);
 
-        // Find the first unanswered question.
-        const nextQuestion = session.questions.find(
-          (question) =>
-            !session.answers.some(
-              (item) => item.question_id === question.question_id,
-            ),
-        );
+        const savedEnd = session.expires_at
+          ? new Date(session.expires_at).getTime()
+          : 0;
+        if (savedEnd) localStorage.setItem(SESSION_KEY, String(savedEnd));
 
+        const answeredByQuestion = new Map(
+          session.answers.map((item) => [item.question_id, item]),
+        );
+        const restoredMessages = [];
+        for (const question of session.questions) {
+          restoredMessages.push({
+            role: "ai",
+            text: `Question ${question.question_number}: ${question.question_text}`,
+            questionId: question.question_id,
+          });
+          const savedAnswer = answeredByQuestion.get(question.question_id);
+          if (savedAnswer) {
+            restoredMessages.push({ role: "user", text: savedAnswer.answer_text });
+            const evaluation = savedAnswer.evaluation || {};
+            restoredMessages.push({
+              role: "ai",
+              text: `${evaluation.feedback || "Answer evaluated."} Score: ${evaluation.score ?? 0}/100`,
+            });
+          }
+        }
+        setMessages(restoredMessages);
+
+        const nextQuestion = session.questions.find(
+          (question) => !answeredByQuestion.has(question.question_id),
+        );
         setCurrentQuestion(nextQuestion || null);
 
-        // Restore only the current question, not all 15 questions.
-        if (nextQuestion) {
-          setMessages([
-            {
-              role: "ai",
-              text: `Question ${nextQuestion.question_number}: ${nextQuestion.question_text}`,
-              questionId: nextQuestion.question_id,
-            },
-          ]);
-        } else {
-          setMessages([]);
-        }
-
-        if (session.status === "completed" && session.report) {
-          setReport(session.report);
+        if (session.status === "completed" || session.status === "expired" || session.seconds_left === 0) {
+          setReport(session.report || null);
           setCompleted(true);
           setStarted(false);
-        } else if (session.status === "expired" || session.seconds_left === 0) {
-          setCompleted(true);
-          setStarted(false);
+        } else if (session.status === "in_progress") {
+          setStarted(true);
+          setCompleted(false);
         }
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        setRequestError(getErrorMessage(error));
+      });
   }, [sessionId]);
 
   useEffect(() => {
