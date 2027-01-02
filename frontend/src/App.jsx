@@ -115,8 +115,12 @@ function App() {
         jobResponse.data.analysis,
       );
       const result = matchingResponse.data;
-      localStorage.setItem(ATS_RESULT_KEY, JSON.stringify(result));
       setAtsResult(result);
+      try {
+        localStorage.setItem(ATS_RESULT_KEY, JSON.stringify(result));
+      } catch (storageError) {
+        console.warn("ATS result could not be cached in this browser:", storageError);
+      }
     } catch (error) {
       setRequestError(getErrorMessage(error));
     } finally {
