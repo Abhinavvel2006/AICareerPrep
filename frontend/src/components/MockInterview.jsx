@@ -5,7 +5,18 @@ import { careerPrepApi } from "../services/api";
 
 const SESSION_KEY = "careerprep-interview-end";
 const SESSION_ID_KEY = "careerprep-interview-session-id";
+const PREPARATION_KEY = "careerprep-interview-preparation";
 const DURATION_SECONDS = 30 * 60;
+
+const getSavedPreparation = () => {
+  try {
+    const saved = localStorage.getItem(PREPARATION_KEY);
+    return saved ? JSON.parse(saved) : null;
+  } catch {
+    localStorage.removeItem(PREPARATION_KEY);
+    return null;
+  }
+};
 
 export default function MockInterview() {
   const [sessionState] = useState(() => {
@@ -38,10 +49,19 @@ export default function MockInterview() {
   const [jobError, setJobError] = useState("");
   const [requestError, setRequestError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [preparation, setPreparation] = useState(null);
-  const [atsResultId, setAtsResultId] = useState(null);
-  const [resumeAnalysis, setResumeAnalysis] = useState(null);
-  const [jobAnalysis, setJobAnalysis] = useState(null);
+  const [savedPreparation] = useState(getSavedPreparation);
+  const [preparation, setPreparation] = useState(
+    () => savedPreparation?.preparation || null,
+  );
+  const [atsResultId, setAtsResultId] = useState(
+    () => savedPreparation?.atsResultId || null,
+  );
+  const [resumeAnalysis, setResumeAnalysis] = useState(
+    () => savedPreparation?.resumeAnalysis || null,
+  );
+  const [jobAnalysis, setJobAnalysis] = useState(
+    () => savedPreparation?.jobAnalysis || null,
+  );
   const [sessionId, setSessionId] = useState(
     () => Number(localStorage.getItem(SESSION_ID_KEY)) || null,
   );
@@ -77,7 +97,7 @@ export default function MockInterview() {
     if (!sessionId) return;
     careerPrepApi
       .getInterviewSession(sessionId)
-      .then((response) => {
+      .then(async (response) => {
         const session = response.data.session;
 
         setSecondsLeft(session.seconds_left);
@@ -92,33 +112,56 @@ export default function MockInterview() {
           session.answers.map((item) => [item.question_id, item]),
         );
         const restoredMessages = [];
+        let nextQuestion = null;
+
+        // Restore only the conversation reached by the candidate.
         for (const question of session.questions) {
           restoredMessages.push({
             role: "ai",
             text: `Question ${question.question_number}: ${question.question_text}`,
             questionId: question.question_id,
           });
+
           const savedAnswer = answeredByQuestion.get(question.question_id);
-          if (savedAnswer) {
-            restoredMessages.push({ role: "user", text: savedAnswer.answer_text });
-            const evaluation = savedAnswer.evaluation || {};
-            restoredMessages.push({
-              role: "ai",
-              text: `${evaluation.feedback || "Answer evaluated."} Score: ${evaluation.score ?? 0}/100`,
-            });
+          if (!savedAnswer) {
+            nextQuestion = question;
+            break;
           }
+
+          restoredMessages.push({ role: "user", text: savedAnswer.answer_text });
+          const evaluation = savedAnswer.evaluation || {};
+          restoredMessages.push({
+            role: "ai",
+            text: `${evaluation.feedback || "Answer evaluated."} Score: ${evaluation.score ?? 0}/100`,
+          });
         }
         setMessages(restoredMessages);
+        setCurrentQuestion(nextQuestion);
 
-        const nextQuestion = session.questions.find(
-          (question) => !answeredByQuestion.has(question.question_id),
-        );
-        setCurrentQuestion(nextQuestion || null);
+        const isFinished =
+          session.status === "completed" ||
+          session.status === "expired" ||
+          session.seconds_left === 0 ||
+          (!nextQuestion && session.answers.length >= session.questions.length);
 
-        if (session.status === "completed" || session.status === "expired" || session.seconds_left === 0) {
-          setReport(session.report || null);
+        if (isFinished) {
           setCompleted(true);
           setStarted(false);
+          if (session.report) {
+            setReport(session.report);
+          } else {
+            try {
+              if (session.answers.length >= session.questions.length) {
+                const completedResponse = await careerPrepApi.completeInterview(sessionId);
+                setReport(completedResponse.data.report);
+              } else {
+                const reportResponse = await careerPrepApi.getInterviewReport(sessionId);
+                setReport(reportResponse.data.report);
+              }
+            } catch {
+              setReport(null);
+            }
+          }
         } else if (session.status === "in_progress") {
           setStarted(true);
           setCompleted(false);
@@ -163,6 +206,10 @@ export default function MockInterview() {
   const prepareInterview = async () => {
     setRequestError("");
     setPreparation(null);
+    setAtsResultId(null);
+    setResumeAnalysis(null);
+    setJobAnalysis(null);
+    localStorage.removeItem(PREPARATION_KEY);
 
     const resumeValidation = validatePdf(resumeFile);
     const jobValidation = validatePdf(jobFile);
@@ -196,10 +243,22 @@ export default function MockInterview() {
         resumeResponse.data.analysis,
         jobResponse.data.analysis,
       );
-      setPreparation(matchingResponse.data.matching);
-      setAtsResultId(matchingResponse.data.ats_result_id);
-      setResumeAnalysis(resumeResponse.data.analysis);
-      setJobAnalysis(jobResponse.data.analysis);
+      const preparationData = {
+        preparation: matchingResponse.data.matching,
+        atsResultId: matchingResponse.data.ats_result_id,
+        resumeAnalysis: resumeResponse.data.analysis,
+        jobAnalysis: jobResponse.data.analysis,
+      };
+
+      localStorage.setItem(
+        PREPARATION_KEY,
+        JSON.stringify(preparationData),
+      );
+
+      setPreparation(preparationData.preparation);
+      setAtsResultId(preparationData.atsResultId);
+      setResumeAnalysis(preparationData.resumeAnalysis);
+      setJobAnalysis(preparationData.jobAnalysis);
     } catch (error) {
       setRequestError(getErrorMessage(error));
     } finally {
@@ -297,6 +356,7 @@ export default function MockInterview() {
   const resetInterview = () => {
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem(SESSION_ID_KEY);
+    localStorage.removeItem(PREPARATION_KEY);
     setStarted(false);
     setCompleted(false);
     setSecondsLeft(DURATION_SECONDS);
@@ -305,6 +365,10 @@ export default function MockInterview() {
     setSessionId(null);
     setCurrentQuestion(null);
     setReport(null);
+    setPreparation(null);
+    setAtsResultId(null);
+    setResumeAnalysis(null);
+    setJobAnalysis(null);
   };
 
   // Combine and deduplicate skill categories.
@@ -412,8 +476,12 @@ export default function MockInterview() {
             <div className="interview-preparation">
               <div className="preparation-scores">
                 <div>
-                  <span>Job match score</span>
+                  <span>ATS Compatibility Score</span>
                   <strong>{preparation.ats_score}%</strong>
+                </div>
+                <div>
+                  <span>Job Requirement Match</span>
+                  <strong>{preparation.matching_breakdown?.required_skills ?? "—"}%</strong>
                 </div>
                 <div>
                   <span>Eligibility</span>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { AlertCircle, Moon, Send, Sun } from "lucide-react";
 import "./App.css";
 import ATSResults from "./components/ATSResults";
@@ -8,8 +9,19 @@ import Sidebar from "./components/Sidebar";
 import UploadCard from "./components/UploadCard";
 import { careerPrepApi } from "./services/api";
 
+const ATS_RESULT_KEY = "careerprep-ats-result";
+
+const getSavedATSResult = () => {
+  try {
+    const saved = localStorage.getItem(ATS_RESULT_KEY);
+    return saved ? JSON.parse(saved) : null;
+  } catch {
+    localStorage.removeItem(ATS_RESULT_KEY);
+    return null;
+  }
+};
+
 function App() {
-  const [activeSection, setActiveSection] = useState("ats");
   const [resumeFile, setResumeFile] = useState(null);
   const [jobFile, setJobFile] = useState(null);
   const [jobText, setJobText] = useState("");
@@ -18,7 +30,7 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [loadingStep, setLoadingStep] = useState("");
   const [requestError, setRequestError] = useState("");
-  const [atsResult, setAtsResult] = useState(null);
+  const [atsResult, setAtsResult] = useState(getSavedATSResult);
   const [theme, setTheme] = useState(
     () => localStorage.getItem("careerprep-theme") || "light",
   );
@@ -60,7 +72,6 @@ function App() {
 
   const analyze = async () => {
     setRequestError("");
-    setAtsResult(null);
 
     const resumeValidation = validatePdf(resumeFile);
     const jobValidation = validatePdf(jobFile);
@@ -80,6 +91,8 @@ function App() {
       return;
     }
 
+    setAtsResult(null);
+    localStorage.removeItem(ATS_RESULT_KEY);
     setLoading(true);
     try {
       setLoadingStep("Analyzing resume");
@@ -92,8 +105,8 @@ function App() {
 
       setLoadingStep("Matching candidate and role");
 
-      console.log("Resume ID:", resumeResponse.data.resume_id)
-      console.log("Job Requirement ID:", jobResponse.data.job_requirement_id)
+      console.log("Resume ID:", resumeResponse.data.resume_id);
+      console.log("Job Requirement ID:", jobResponse.data.job_requirement_id);
 
       const matchingResponse = await careerPrepApi.analyzeMatching(
         resumeResponse.data.resume_id,
@@ -101,7 +114,13 @@ function App() {
         resumeResponse.data.analysis,
         jobResponse.data.analysis,
       );
-      setAtsResult(matchingResponse.data);
+      const result = matchingResponse.data;
+      setAtsResult(result);
+      try {
+        localStorage.setItem(ATS_RESULT_KEY, JSON.stringify(result));
+      } catch (storageError) {
+        console.warn("ATS result could not be cached in this browser:", storageError);
+      }
     } catch (error) {
       setRequestError(getErrorMessage(error));
     } finally {
@@ -112,7 +131,7 @@ function App() {
 
   return (
     <div className={`app-shell ${theme}`}>
-      <Sidebar activeSection={activeSection} onNavigate={setActiveSection} />
+      <Sidebar />
       <main className="main-area">
         <header className="topbar">
           <div>
@@ -132,73 +151,82 @@ function App() {
         </header>
 
         <div className="workspace">
-          {activeSection === "resume-builder" && <ResumeBuilder />}
-          {activeSection === "interview" && <MockInterview />}
-          {activeSection === "ats" && (
-            <>
-              <div className="section-heading ats-heading">
-                <div>
-                  <span className="eyebrow">Resume and job analysis</span>
-                  <h1>ATS Score</h1>
-                </div>
-              </div>
-              <section className="upload-section">
-                <div className="upload-grid">
-                  <UploadCard
-                    title="Upload Resume"
-                    file={resumeFile}
-                    onChange={handleResumeFile}
-                    inputId="resume-pdf"
-                    error={resumeError}
-                  />
-                  <UploadCard
-                    title="Upload Job Requirements"
-                    file={jobFile}
-                    onChange={handleJobFile}
-                    inputId="job-pdf"
-                    error={jobError}
-                  />
-                </div>
-                <div className="job-text-divider">
-                  <span>or paste job description</span>
-                </div>
-                <label className="job-text-field">
-                  <textarea
-                    value={jobText}
-                    onChange={(event) => {
-                      setJobText(event.target.value);
-                      setJobError("");
-                      if (event.target.value) setJobFile(null);
-                    }}
-                    placeholder="Paste the job title, responsibilities, required skills and qualifications..."
-                  />
-                </label>
-                {requestError && (
-                  <div className="error-banner">
-                    <AlertCircle size={17} />
-                    <span>{requestError}</span>
+          <Routes>
+            <Route path="/" element={<Navigate to="/ats" replace />} />
+            <Route
+              path="/ats"
+              element={
+                <>
+                  <div className="section-heading ats-heading">
+                    <div>
+                      <span className="eyebrow">
+                        Resume and job analysis
+                      </span>
+                      <h1>ATS Score</h1>
+                    </div>
                   </div>
-                )}
-                <button
-                  type="button"
-                  className="primary-button analyze-button"
-                  onClick={analyze}
-                  disabled={loading}
-                >
-                  {loading ? (
-                    <>
-                      <span className="spinner" /> {loadingStep}
-                    </>
-                  ) : (
-                    <>
-                      <Send size={16} /> Send for Analysis
-                    </>
-                  )}
-                </button>
-              </section>
-              <ATSResults result={atsResult} />
-            </>
-          )}
+                  <section className="upload-section">
+                    <div className="upload-grid">
+                      <UploadCard
+                        title="Upload Resume"
+                        file={resumeFile}
+                        onChange={handleResumeFile}
+                        inputId="resume-pdf"
+                        error={resumeError}
+                      />
+                      <UploadCard
+                        title="Upload Job Requirements"
+                        file={jobFile}
+                        onChange={handleJobFile}
+                        inputId="job-pdf"
+                        error={jobError}
+                      />
+                    </div>
+                    <div className="job-text-divider">
+                      <span>or paste job description</span>
+                    </div>
+                    <label className="job-text-field">
+                      <textarea
+                        value={jobText}
+                        onChange={(event) => {
+                          setJobText(event.target.value);
+                          setJobError("");
+                          if (event.target.value) setJobFile(null);
+                        }}
+                        placeholder="Paste the job title, responsibilities, required skills and qualifications..."
+                      />
+                    </label>
+                    {requestError && (
+                      <div className="error-banner">
+                        <AlertCircle size={17} />
+                        <span>{requestError}</span>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className="primary-button analyze-button"
+                      onClick={analyze}
+                      disabled={loading}
+                    >
+                      {loading ? (
+                        <>
+                          <span className="spinner" /> {loadingStep}
+                        </>
+                      ) : (
+                        <>
+                          <Send size={16} /> Send for Analysis
+                        </>
+                      )}
+                    </button>
+                  </section>
+                  <ATSResults result={atsResult} />
+                </>
+              }
+            />
+            <Route path="/resume-builder" element={<ResumeBuilder />} />
+            <Route path="/interview" element={<MockInterview />} />
+            <Route path="*" element={<Navigate to="/ats" replace />} />
+          </Routes>
         </div>
       </main>
     </div>
